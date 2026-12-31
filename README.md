@@ -1,0 +1,99 @@
+# Waifu Audio · Vocal Chain
+
+**Source Preview · macOS · Logic Pro**
+
+1990~2000년대 미연시 감성의 독립 오디오 플러그인입니다.  
+An independent audio plug-in inspired by 1990s–2000s visual novels.
+
+[Waifu Audio](#waifu-audio) &nbsp;·&nbsp; [설치 / Installation](#installation)
+
+---
+
+## Waifu Audio
+
+**2.1.2 Preview · Audio Unit (AUv2) · Visual Novel Vocal Chain**
+
+<p align="center">
+  <img src="docs/images/waifu-audio.png" alt="Waifu Audio 2.1.1 editor, church scene and character interaction menu" width="640">
+</p>
+
+음원 자체를 캐릭터로 표현한 1990~2000년대 일본 미연시풍 보컬 체인입니다. 노브 대신 캐릭터와의 상호작용, 장소, 시간대를 선택해 소리를 바꿉니다.
+
+A visual-novel-inspired Vocal Chain that personifies your audio as a character. Shape the sound through interactions, locations and time of day rather than conventional knobs.
+
+### 간단 사용법 / Quick guide
+
+| 조작 / Interaction | Effect | 음향 변화 / Result |
+| --- | --- | --- |
+| 껴안기 / Hug | Compressor | 강도에 따라 다이내믹 압축 / Controls dynamic compression |
+| 시간 / Time | EQ | 낮에는 밝게, 밤에는 부드럽고 어둡게 / Brighter by day, darker at night |
+| 칭찬 · 진정 / Praise · Calm | Tape + Tube Saturation | 홍조와 함께 따뜻한 배음 변화 / Blush controls warm harmonic coloration |
+| 장소 / Location | Reverb + Delay | 공간과 반향 변경 / Changes ambience and echoes |
+| 좌우 화살표 / Left & right arrows | Pan | 캐릭터 위치에 따라 좌우 이동 / Pans with character position |
+| 쓰다듬기 · 손 거두기 / Pat · Withdraw | De-Esser | 치찰음 감소 또는 해제 / Reduces or releases sibilance |
+| 머리핀 착용 · 해제 / Hairpin on · off | Pitch Correction | 단선율 음정을 가까운 반음으로 보정 / Corrects monophonic pitch to the nearest semitone |
+
+- 캐릭터 4종과 장소 7곳, 24시간 조명. 시계 위에서 스크롤하거나 클릭한 채 위아래로 드래그하면 한 시간씩 이동합니다.
+- Four character types, seven locations and 24-hour lighting. Scroll over the clock or drag it vertically to change the time by one hour.
+- 설정에서 메시지 표시 시간과 언어(한국어·영어·일본어)를 변경할 수 있으며, **자세히 보기**로 음향 파라미터 수치를 확인할 수 있습니다.
+- Settings let you change notification duration and language (Korean, English or Japanese). **Details** reveals the effect parameters.
+
+**장소 / Locations:** 교실 Classroom · 체육관 Gym · 방 Room · 수영장 Pool · 해변 Beach · 성당 Church · 육교 Footbridge.
+
+
+[소스 / Source](Sources/) · [상세 빌드 안내 / Build guide (KO)](BUILD-KO.txt)
+
+---
+
+## 프로젝트 안내 / Project notes
+
+- 위 이미지는 2.1.1의 실제 편집기 캡처이며, 2.1.2에서 편집기 외형은 변경되지 않았습니다. / Actual 2.1.1 editor capture; the editor is unchanged in 2.1.2.
+- Apple Silicon 전용 AUv2로 macOS 13 이상을 대상으로 빌드하며 macOS 15.8.5에서 소스 빌드·독립 AU 호스트 검증을 완료했습니다. 다른 Mac·macOS·DAW의 설치 및 실제 세션 호환성은 별도 검증이 필요합니다. / Apple Silicon-only AUv2, targeting macOS 13+, built and tested on macOS 15.8.5 with an independent AU host. Other Macs, OS versions and DAW workflows are not verified.
+- 현재 소스는 Preview이며 로컬 ad-hoc 서명 개발 빌드입니다. 공증된 설치 프로그램이나 배포 바이너리가 아닙니다. / This is a locally signed development build, not a notarized installer.
+- Waifu Audio의 캐릭터·배경은 이 프로젝트용으로 생성한 이미지입니다. 도트 글꼴의 출처와 라이선스 고지는 [Assets/Fonts](Assets/Fonts/)를 참고하세요. 전체 프로젝트의 공개 재배포 라이선스는 별도로 지정되지 않았습니다. / Waifu Audio's character and background artwork was generated for the project. See the [font notices](Assets/Fonts/); no repository-wide redistribution license has been specified.
+
+---
+
+## 출력 안전성 / Output safety
+
+2.1.2는 처리 경로에 스테레오 연동 샘플 피크 보호를 적용합니다. −0.3 dBFS를 넘지 않도록 순간 게인을 줄이고 서서히 복원합니다. 바이패스는 원본을 그대로 전달합니다. True-peak 리미터는 아니며 후단의 레벨은 별도로 관리해야 합니다. / A stereo-linked sample-peak guard reduces gain above −0.3 dBFS and releases gradually. Bypass passes through the original signal. This is not a true-peak limiter; downstream levels still need monitoring.
+
+머리핀 Pitch Correction을 켜면 약 32 ms 지연이 생깁니다. 재생 중 전환할 때 DAW별 지연 보상 동작은 별도 검증이 필요합니다. / Pitch Correction adds about 32 ms latency when enabled; host compensation during playback toggles remains unverified.
+
+[변경 내역 / Change log](CHANGELOG.md)
+
+<a id="installation"></a>
+
+## 설치 / Installation
+
+**준비 / Requirements:** Apple Silicon Mac · macOS 13+ · Logic Pro · Xcode Command Line Tools.
+
+1. 비공개 저장소인 경우 접근 권한이 있는 계정으로 로그인하고 **Code → Download ZIP**을 선택한 뒤 압축을 풉니다. / If the repository is private, sign in with repository access; choose **Code → Download ZIP**, then unzip.
+2. Logic Pro의 작업을 저장하고 종료합니다. 터미널에서 개발 도구를 설치합니다 (이미 설치했으면 생략). / Save your work and quit Logic Pro. Install developer tools in Terminal if needed.
+
+   ```sh
+   xcode-select --install
+   ```
+
+3. 터미널에 `cd `를 입력하고 압축을 푼 저장소 폴더를 끌어다 놓은 다음 Return을 누릅니다. 아래 명령으로 Waifu Audio를 빌드하세요. / Type `cd `, drag the extracted repository folder into Terminal, press Return, and build Waifu Audio using the commands below.
+
+```sh
+bash build.sh
+open build
+mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+open "$HOME/Library/Audio/Plug-Ins/Components"
+```
+
+생성된 `WaifuAudio.component`를 열린 Components 폴더에 복사하세요. 기존 버전이 있으면 먼저 백업합니다.  
+Copy the generated `WaifuAudio.component` into the open Components folder. Back up any existing version first.
+
+```sh
+auval -strict -v aufx WfA1 Wafu
+```
+
+Logic Pro → Audio FX → Audio Units → Waifu Audio → Waifu Audio.
+
+
+**문제가 생기면 / Troubleshooting:** Logic의 Plug-in Manager에서 해당 플러그인을 재검사하세요. 로컬 개발 빌드이므로 macOS 보안 설정을 끄지 마세요. 제거하거나 이전 버전으로 되돌릴 때는 Logic을 종료한 후 해당 앱 또는 컴포넌트만 옮기세요.  
+Rescan the relevant plug-in in Logic's Plug-in Manager. Do not disable macOS security for a development build. Quit Logic before removing the specific app or component, or restoring a backup.
+

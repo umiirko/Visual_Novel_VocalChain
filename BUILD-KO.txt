@@ -1,0 +1,79 @@
+Waifu Audio 2.1.2 | 처음 만드는 Logic Pro 오디오 효과
+
+1. 준비
+Apple Silicon(M 시리즈) Mac과 macOS 13 이상이 필요합니다. macOS 15.8.5에서 검증한 소스 프리뷰이며 다른 OS/호스트에서의 호환성은 보장되지 않습니다.
+화면 왼쪽 위 Apple 메뉴에서 ‘이 Mac에 관하여’를 열면 칩과 버전이 보입니다.
+Logic Pro는 효과를 사용할 때 필요합니다. 빌드는 터미널에서 할 수 있습니다.
+설치 전에 Logic 작업을 저장하고 Logic Pro를 정상 종료하세요.
+
+2. GitHub에서 받기
+https://github.com/umiirko/Waifu_VocalChain 에서 main 브랜치를 선택하고
+Code → Download ZIP을 누른 뒤 압축을 풉니다. 비공개일 경우 접근 권한이 있는 계정으로 로그인하세요.
+압축을 푼 최상위 폴더에 Sources, Assets, build.sh가 있어야 합니다.
+
+3. 개발 도구 준비
+Command + Space를 누르고 ‘터미널’을 검색해 실행합니다.
+아래 한 줄을 복사해서 붙여넣고 Return을 누르세요.
+
+xcode-select --install
+
+설치 창이 나오면 설치를 마칠 때까지 기다리세요.
+이미 설치되었다는 메시지가 나오면 다음 단계로 넘어갑니다.
+
+4. 폴더로 이동하고 빌드
+터미널에 cd를 입력하고 스페이스를 한 번 누릅니다. Finder에서 압축을 푼 저장소
+폴더를 터미널 창에 끌어다 놓고 Return을 누릅니다. 다음 줄을 실행합니다.
+
+ls
+
+build.sh, Info.plist, Sources, Assets가 보이면 올바른 위치입니다.
+아래 한 줄을 실행합니다. 시간별 조명은 화면을 열고 시각을 바꿀 때 계산합니다.
+
+bash build.sh && echo "빌드 성공"
+
+‘빌드 성공’이 나오면 build 폴더에 WaifuAudio.component가 생성됩니다.
+다음 명령으로 Finder에서 찾을 수 있습니다.
+
+open build
+
+5. 내 계정에 설치
+Finder에서 Command + Shift + G를 누르고 다음 경로를 붙여넣은 뒤 Return을 누릅니다.
+
+~/Library/Audio/Plug-Ins/Components
+
+폴더가 없으면 터미널에서 아래 명령을 실행한 뒤 다시 엽니다.
+
+mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+
+기존 WaifuAudio.component가 있다면 다른 폴더에 먼저 옮겨 백업하세요.
+build 안의 WaifuAudio.component 하나를 복사해 Components 안에 붙여넣습니다.
+시스템 전체 설치나 관리자 암호, 별도 글꼴 설치는 필요 없습니다.
+
+6. 확인
+터미널에서 다음 명령을 실행합니다.
+
+auval -strict -v aufx WfA1 Wafu
+
+Component Version이 2.1.2이고 마지막에 AU VALIDATION SUCCEEDED가 나오면
+Logic Pro를 실행합니다. 빈 프로젝트의 오디오 트랙에서 Audio FX 슬롯을 누르고
+Audio Units → Waifu Audio → Waifu Audio에서 지원되는 채널 형식을 선택하세요.
+왼쪽 위 시계와 아래쪽 대화창이 보이면 편집기가 열린 것입니다.
+시계 위에서 스크롤하거나 시계를 누른 채 위아래로 끌면 한 시간씩 바뀝니다.
+
+문제가 생기면
+- GitHub에 404가 표시되면 로그인 계정과 비공개 저장소 접근 권한을 확인하세요.
+- build.sh를 찾지 못하면 4단계에서 폴더 위치를 다시 확인하세요.
+- clang++ 또는 SDK 오류가 나면 3단계 설치가 끝났는지 확인하세요.
+- 목록에 없으면 설치 경로와 파일 이름을 확인하고 Logic Pro를 다시 시작하세요.
+  설정의 플러그인 관리자에서 Waifu Audio만 선택해 재검사할 수 있습니다.
+- 이 빌드는 로컬 ad-hoc 서명입니다. 공증된 배포용 설치 파일은 아닙니다. 보안 설정을 끄지 마세요.
+- 제거하려면 Logic Pro를 종료하고 설치한 WaifuAudio.component만 밖으로 옮깁니다.
+  이전 버전으로 돌아가려면 백업한 파일을 원래 위치로 복사하세요.
+
+자산 안내
+캐릭터와 배경은 이 프로젝트를 위해 이미지 생성 도구로 제작했습니다.
+도트 글꼴은 Fusion Pixel Font의 일부를 추출한 수정본입니다. Assets/Fonts의
+출처와 라이선스 고지는 글꼴과 함께 유지하세요. 글꼴 사용 조건은 해당 파일에서
+확인할 수 있습니다. 프로젝트 전체에 대한 별도 공개 배포 허가는 지정하지 않았습니다.
+
+2.1.2: 처리 경로에 스테레오 연동 샘플 피크 보호(-0.3 dBFS)를 추가했습니다. 바이패스는 원본을 그대로 전달하며, true-peak 제한은 아닙니다.
