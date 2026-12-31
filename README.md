@@ -40,6 +40,8 @@ A visual-novel-inspired Vocal Chain that personifies your audio as a character. 
 
 **장소 / Locations:** 교실 Classroom · 체육관 Gym · 방 Room · 수영장 Pool · 해변 Beach · 성당 Church · 육교 Footbridge.
 
+공간 효과는 장소의 음향적 특징을 바탕으로 설계한 합성 초기 반사·잔향·딜레이 모델이며, 실제 장소에서 측정한 임펄스 응답을 사용하지 않습니다. / Spatial effects use synthesized early reflections, reverberation and delay inspired by these locations, not measured impulse responses.
+
 
 [소스 / Source](Sources/) · [상세 빌드 안내 / Build guide (KO)](BUILD-KO.txt)
 
