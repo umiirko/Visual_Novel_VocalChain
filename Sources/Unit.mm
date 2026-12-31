@@ -347,7 +347,7 @@ public:
 
 private:
     mutable std::mutex presetControl;
-    AUPreset preset{-1, CFSTR("Waifu Audio")};
+    AUPreset preset{-1, CFSTR("Visual Novel VocalChain")};
     std::mutex listenerControl;
     std::array<Listener<AudioUnitPropertyListenerProc>, 64> propertyListeners{};
     std::array<Listener<AURenderCallback>, 16> renderListeners{};

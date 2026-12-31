@@ -2,17 +2,17 @@
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>WaifuAudio</string>
 <key>CFBundleIdentifier</key><string>audio.waifu.effect</string>
-<key>CFBundleName</key><string>Waifu Audio</string>
+<key>CFBundleName</key><string>Visual Novel VocalChain</string>
 <key>CFBundlePackageType</key><string>BNDL</string>
-<key>CFBundleVersion</key><string>2.1.3</string>
-<key>CFBundleShortVersionString</key><string>2.1.3</string>
+<key>CFBundleVersion</key><string>2.1.4</string>
+<key>CFBundleShortVersionString</key><string>2.1.4</string>
 <key>AudioComponents</key><array><dict>
-<key>name</key><string>Waifu Audio: Waifu Audio</string>
+<key>name</key><string>umiirko: Visual Novel VocalChain</string>
 <key>description</key><string>소리와 나누는 이야기</string>
 <key>factoryFunction</key><string>WaifuFactory</string>
 <key>manufacturer</key><string>Wafu</string>
 <key>type</key><string>aufx</string>
 <key>subtype</key><string>WfA1</string>
-<key>version</key><integer>131331</integer>
+<key>version</key><integer>131332</integer>
 <key>sandboxSafe</key><true/>
 </dict></array></dict></plist>

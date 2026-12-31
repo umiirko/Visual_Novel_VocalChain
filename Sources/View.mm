@@ -1199,7 +1199,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
 
 @implementation WAViewFactory
 - (unsigned)interfaceVersion { return 0; }
-- (NSString*)description { return [@"Waifu Audio" copy]; }
+- (NSString*)description { return [@"Visual Novel VocalChain" copy]; }
 - (NSView*)uiViewForAudioUnit:(AudioUnit)unit withSize:(NSSize)preferredSize {
     return [[WAPixelContainer alloc] initWithUnit:unit];
 }

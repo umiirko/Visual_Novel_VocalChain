@@ -7,8 +7,8 @@ extern "C" AudioComponentPlugInInterface* WaifuFactory(const AudioComponentDescr
 
 int main() {
     AudioComponentDescription description{'aufx', 'WfA1', 'Wafu', 0, 0};
-    constexpr UInt32 expectedVersion = 0x00020103;
-    const auto component = AudioComponentRegister(&description, CFSTR("Waifu Audio: 독립 등록 검증"),
+    constexpr UInt32 expectedVersion = 0x00020104;
+    const auto component = AudioComponentRegister(&description, CFSTR("Visual Novel VocalChain: 독립 등록 검증"),
                                                    expectedVersion, WaifuFactory);
     CHECK(component);
     UInt32 version = 0;

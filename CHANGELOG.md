@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.4 — Visual Novel VocalChain by umiirko
+- Renamed product and manufacturer display names and documentation.
+- Audio Unit manufacturer/subtype (Wafu/WfA1), bundle identifier, component filename, DSP and saved state format are unchanged for compatibility.
+
 ## 2.1.3 — Source preview
 - Fixed AU host latency reporting at approximately 32 ms for active, bypass, and both Pitch Correction states. Delayed dry audio and the corrected path share a nominal timeline.
 - Removed latency change notifications from parameter toggles and the audio render path. Sample-rate changes still report latency changes when necessary.

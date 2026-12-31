@@ -555,11 +555,11 @@ int main() {
         AudioComponentDescription description{'aufx', 'WfA1', 'Wafu', 0, 0};
         const bool installed = std::getenv("WA_TEST_INSTALLED") != nullptr;
         const auto component = installed ? AudioComponentFindNext(nullptr,&description)
-            : AudioComponentRegister(&description, CFSTR("Waifu Audio: 독립 검증"), 0x00020103, WaifuFactory);
+            : AudioComponentRegister(&description, CFSTR("Visual Novel VocalChain: 독립 검증"), 0x00020104, WaifuFactory);
         require(component != nullptr, "AU 조회");
         UInt32 version = 0;
         ok(AudioComponentGetVersion(component, &version), "설치된 AU 버전 조회");
-        require(version == 0x00020103, "AU 2.1.3 확인");
+        require(version == 0x00020104, "AU 2.1.4 확인");
         testFormats(component);
         testState(component);
         testAutomation(component);

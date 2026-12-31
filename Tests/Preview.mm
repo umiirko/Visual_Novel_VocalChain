@@ -60,7 +60,7 @@ int main(){ @autoreleasepool {
    CHECK(binary);
    auto factory=reinterpret_cast<AudioComponentFactoryFunction>(dlsym(binary,"WaifuFactory"));
    CHECK(factory);
-   c=AudioComponentRegister(&d,CFSTR("Waifu Audio: Local Preview"),131331,factory);
+   c=AudioComponentRegister(&d,CFSTR("Visual Novel VocalChain: Local Preview"),131332,factory);
  } else c=AudioComponentFindNext(nullptr,&d);
  CHECK(c);
  AudioUnit u=nullptr; CHECK(!AudioComponentInstanceNew(c,&u)); CHECK(!AudioUnitInitialize(u));
