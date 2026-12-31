@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 extern "C" AudioComponentPlugInInterface* WaifuFactory(const AudioComponentDescription*);
 
@@ -207,11 +208,19 @@ void testFormats(AudioComponent component) {
                         "출력 샘플레이트");
                 host.source.signal = Signal::Noise;
                 host.setProperty(kAudioUnitProperty_BypassEffect, global, UInt32(1));
-                host.render(173, true);
-                for (UInt32 ch = 0; ch < layout[1]; ++ch) {
-                    for (UInt32 i = 0; i < 173; ++i) {
-                        require(host.at(ch, i) == host.source.last[layout[0] == 1 ? 0 : ch][i],
-                                "바이패스 샘플 일치 및 모노 신호 복제");
+                const auto latencySamples = std::lround(rate * host.getProperty<Float64>(kAudioUnitProperty_Latency, global));
+                const int frames = 173;
+                std::array<std::vector<float>,2> history;
+                for (int block=0; block*frames < latencySamples + 2*frames; ++block) {
+                    host.render(frames, true);
+                    for (UInt32 ch = 0; ch < layout[0]; ++ch)
+                        for (int i=0; i<frames; ++i) history[ch].push_back(host.source.last[ch][i]);
+                    for (UInt32 ch = 0; ch < layout[1]; ++ch) {
+                        const auto& input = history[layout[0] == 1 ? 0 : ch];
+                        for (int i=0; i<frames; ++i) {
+                            const long t = block*frames+i-latencySamples;
+                            require(host.at(ch,i) == (t>=0 ? input[t] : 0.f), "aligned bypass and mono duplication");
+                        }
                     }
                 }
                 host.setProperty(kAudioUnitProperty_BypassEffect, global, UInt32(0));
@@ -363,6 +372,7 @@ void testAutomation(AudioComponent component) {
     baseline.source.signal = changing.source.signal = Signal::Constant;
     baseline.set(Place, 2);
     changing.set(Place, 2);
+    for (int block = 0; block < 16; ++block) { baseline.render(); changing.render(); }
     Automation automation{changing.unit, {}};
     auto& pan = automation.events[0];
     pan.parameter = Pan;
@@ -410,47 +420,35 @@ void testLatency(AudioComponent component) {
     for (const double rate : {44100.0, 48000.0, 96000.0}) {
         Host host(component, {rate, 2, false}, {rate, 2, false});
         const auto latency = [&]() { return host.getProperty<Float64>(kAudioUnitProperty_Latency, global); };
+        const auto delay = std::lround(rate * 0.032);
         LatencyListener listener;
         ok(AudioUnitAddPropertyListener(host.unit, kAudioUnitProperty_Latency, LatencyListener::changed,
-                                       &listener), "지연 변경 알림 등록");
-        require(latency() == 0, "머리핀 끈 상태의 지연");
-        host.set(Pin, 1);
-        require(listener.changes == 1, "머리핀 전환의 지연 변경 알림");
-        const auto delay = std::lround(rate * latency());
-        require(delay == std::lround(rate * 0.032), "머리핀을 켰을 때 AU 보고 지연");
-        host.set(Pin, 1);
-        require(listener.changes == 1, "머리핀 값 유지 시 알림 없음");
-        host.source.signal = Signal::Impulse;
-        host.source.impulseTime = std::ceil(rate * 0.1 / blockSize) * blockSize;
-        long firstOutput = -1;
-        while (host.timeline < host.source.impulseTime + delay + blockSize) {
-            const auto start = static_cast<long>(host.timeline);
-            host.render();
-            for (UInt32 i = 0; i < blockSize; ++i) {
-                if (firstOutput < 0 && std::abs(host.at(0, i)) > 0.001f) firstOutput = start + i;
+                                       &listener), "latency listener");
+        require(std::lround(rate * latency()) == delay, "fixed latency at initialization");
+        for (const bool offline : {false,true}) for (int pin=0; pin<2; ++pin) for(int bypass=0;bypass<2;++bypass) {
+            host.setProperty(kAudioUnitProperty_OfflineRender,global,UInt32(offline));
+            host.set(Pin, pin);
+            host.setProperty(kAudioUnitProperty_BypassEffect, global, UInt32(bypass));
+            require(std::lround(rate * latency()) == delay, "constant reported latency across pin/bypass/offline");
+            host.reset(); host.source.signal=Signal::Impulse;
+            host.source.impulseTime = 0;
+            long firstOutput = -1;
+            while (host.timeline < delay + 2*blockSize) {
+                const long start = static_cast<long>(host.timeline); host.render();
+                for (UInt32 i=0; i<blockSize; ++i)
+                    if (firstOutput < 0 && std::abs(host.at(0,i))>.001f) firstOutput=start+i;
             }
+            require(firstOutput==delay, "reported and actual fixed impulse latency agree");
         }
-        require(firstOutput == host.source.impulseTime + delay, "보고 지연과 실제 첫 임펄스 샘플 일치");
-
-        host.setProperty(kAudioUnitProperty_BypassEffect, global, UInt32(1));
-        require(latency() == 0, "바이패스 시 호스트 보고 지연 해제");
-        host.source.impulseTime = host.timeline;
-        host.render();
-        require(host.at(0, 0) == host.source.last[0][0] && host.at(0, 0) > 0.5f,
-                "바이패스 상태 즉시 드라이 신호 출력");
-        host.setProperty(kAudioUnitProperty_BypassEffect, global, UInt32(0));
-        require(std::lround(rate * latency()) == delay, "바이패스 해제 시 지연 복귀");
-
-        const auto previousChanges = listener.changes;
-        host.source.signal = Signal::Silence;
-        ok(AudioUnitSetParameter(host.unit, Pin, global, 0, 0, 127), "머리핀 전환 예약");
-        host.render();
-        require(host.get(Pin) == 0 && latency() == 0, "예약된 머리핀 전환 후 지연 해제");
-        require(listener.changes == previousChanges + 1, "예약된 머리핀 전환의 지연 변경 알림");
-        ok(AudioUnitRemovePropertyListenerWithUserData(host.unit, kAudioUnitProperty_Latency,
-                                                       LatencyListener::changed, &listener),
-           "지연 변경 알림 해제");
-        std::printf("%.0f Hz 머리핀 실제 임펄스 및 호스트 보고 지연 %ld샘플\n", rate, delay);
+        host.setProperty(kAudioUnitProperty_BypassEffect,global,UInt32(0));
+        host.set(Pin,1); host.source.signal=Signal::Silence;
+        for (int i=0;i<12;++i) {
+            ok(AudioUnitSetParameter(host.unit,Pin,global,0,i%2,127),"scheduled pitch toggle"); host.render();
+            require(host.get(Pin)==i%2 && std::lround(rate*latency())==delay,"automated toggle preserves latency");
+        }
+        require(listener.changes==0,"no render-thread latency notification during toggles");
+        ok(AudioUnitRemovePropertyListenerWithUserData(host.unit,kAudioUnitProperty_Latency,LatencyListener::changed,&listener),"remove listener");
+        std::printf("%.0f Hz: fixed PDC %ld samples; 8 pin/bypass/offline modes and 12 automation toggles passed\n",rate,delay);
     }
 }
 
@@ -521,7 +519,7 @@ void testImpulseAndSpeed(AudioComponent component) {
                 const auto left = host.at(0, frame);
                 const auto right = host.at(1, frame);
                 require(std::isfinite(left) && std::isfinite(right), "임펄스 반사음 유한성");
-                if (block >= 1) reflectedEnergy += left * left + right * right;
+                if (block * blockSize + frame > 1536) reflectedEnergy += left * left + right * right;
             }
         }
         require(reflectedEnergy > reflectedEnergyFloor[place], "장소별 임펄스 잔향 확인");
@@ -557,11 +555,11 @@ int main() {
         AudioComponentDescription description{'aufx', 'WfA1', 'Wafu', 0, 0};
         const bool installed = std::getenv("WA_TEST_INSTALLED") != nullptr;
         const auto component = installed ? AudioComponentFindNext(nullptr,&description)
-            : AudioComponentRegister(&description, CFSTR("Waifu Audio: 독립 검증"), 0x00020102, WaifuFactory);
+            : AudioComponentRegister(&description, CFSTR("Waifu Audio: 독립 검증"), 0x00020103, WaifuFactory);
         require(component != nullptr, "AU 조회");
         UInt32 version = 0;
         ok(AudioComponentGetVersion(component, &version), "설치된 AU 버전 조회");
-        require(version == 0x00020102, "AU 2.1.2 확인");
+        require(version == 0x00020103, "AU 2.1.3 확인");
         testFormats(component);
         testState(component);
         testAutomation(component);

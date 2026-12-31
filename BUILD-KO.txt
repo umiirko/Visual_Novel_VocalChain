@@ -1,4 +1,4 @@
-Waifu Audio 2.1.2 | 처음 만드는 Logic Pro 오디오 효과
+Waifu Audio 2.1.3 | 처음 만드는 Logic Pro 오디오 효과
 
 1. 준비
 Apple Silicon(M 시리즈) Mac과 macOS 13 이상이 필요합니다. macOS 15.8.5에서 검증한 소스 프리뷰이며 다른 OS/호스트에서의 호환성은 보장되지 않습니다.
@@ -54,7 +54,7 @@ build 안의 WaifuAudio.component 하나를 복사해 Components 안에 붙여�
 
 auval -strict -v aufx WfA1 Wafu
 
-Component Version이 2.1.2이고 마지막에 AU VALIDATION SUCCEEDED가 나오면
+Component Version이 2.1.3이고 마지막에 AU VALIDATION SUCCEEDED가 나오면
 Logic Pro를 실행합니다. 빈 프로젝트의 오디오 트랙에서 Audio FX 슬롯을 누르고
 Audio Units → Waifu Audio → Waifu Audio에서 지원되는 채널 형식을 선택하세요.
 왼쪽 위 시계와 아래쪽 대화창이 보이면 편집기가 열린 것입니다.
@@ -76,4 +76,6 @@ Audio Units → Waifu Audio → Waifu Audio에서 지원되는 채널 형식을 
 출처와 라이선스 고지는 글꼴과 함께 유지하세요. 글꼴 사용 조건은 해당 파일에서
 확인할 수 있습니다. 원본 소프트웨어 코드에는 GPLv3(GPL-3.0-only)가 적용됩니다. 원화와 글꼴은 별도 조건을 따릅니다. LICENSE 및 ASSET-NOTICE.md를 참고하세요.
 
-2.1.2: 처리 경로에 스테레오 연동 샘플 피크 보호(-0.3 dBFS)를 추가했습니다. 바이패스는 원본을 그대로 전달하며, true-peak 제한은 아닙니다.
+2.1.2: 처리 경로에 스테레오 연동 샘플 피크 보호(-0.3 dBFS)를 추가했습니다. 바이패스는 고정 지연만 적용한 원본을 전달하며, true-peak 제한은 아닙니다.
+
+2.1.3: 머리핀과 내부 바이패스 상태에 관계없이 약 32 ms 고정 지연을 보고하고 동일하게 적용합니다. 저지연 실시간 모니터링에는 플러그인을 제거하는 편이 좋습니다.

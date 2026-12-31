@@ -69,51 +69,24 @@ void checkBypassAndLatency() {
     float right = -0.25f;
     pitch.reset();
     pitch.process(left, right, state);
-    CHECK(left == 0.125f && right == -0.25f);
+    CHECK(left == 0 && right == 0);
 }
 
 void checkPinTransition(int rate) {
     PitchDSP pitch;
     pitch.prepare(rate);
     State state;
-    const int transition = int(std::lround(rate * 0.008));
-
-    const auto process = [&](float input) {
-        float left = input;
-        float right = -input;
-        pitch.process(left, right, state);
-        CHECK(right == -left);
-        return left;
-    };
-    CHECK(process(0.125f) == 0.125f);
-
-    state.value[Pin] = 1;
-    for (int i = 0; i < int(rate * 0.06); ++i)
-        CHECK(process(-0.5f) == -0.5f);
-
-    // The delay still contains -0.5 during each fade while the dry input
-    // stays at +0.5, making the effective wet gain directly observable.
-    const auto checkWet = [&](int count) {
-        const double progress = double(count) / transition;
-        const double wet = progress * progress * (3.0 - 2.0 * progress);
-        CHECK(std::abs(process(0.5f) - (0.5 - wet)) < 1.0e-6);
-    };
-    const int half = transition / 2;
-    state.value[Pin] = 0;
-    for (int count = transition - 1; count >= half; --count) checkWet(count);
-    state.value[Pin] = 1;
-    for (int count = half + 1; count <= transition; ++count) checkWet(count);
-    state.value[Pin] = 0;
-    for (int count = transition - 1; count >= 0; --count) checkWet(count);
-    CHECK(process(-0.125f) == -0.125f);
-
-    state.value[Pin] = 1;
-    for (int i = 0; i < transition; ++i) CHECK(process(0.25f) == 0.25f);
-    state.value[Pin] = 0;
-    CHECK(process(0.125f) == 0.125f);
-    state.value[Pin] = 1;
     const int delay = int(std::lround(rate * pitch.latencySeconds()));
-    for (int i = 0; i < delay + 2; ++i) CHECK(process(-0.375f) == -0.375f);
+    std::vector<float> input(rate);
+    for (int i = 0; i < rate; ++i) {
+        state.value[Pin] = ((i / 173) % 2) ? 1.f : 0.f;
+        input[i] = float(.4 * std::sin(2 * Pi * 321 * i / rate));
+        float left = input[i], right = -left, dryL = 1, dryR = 1;
+        pitch.process(left, right, state, &dryL, &dryR);
+        const float expected = i >= delay ? input[i - delay] : 0.f;
+        CHECK(std::abs(left - expected) < 1e-6f && std::abs(right + expected) < 1e-6f);
+        CHECK(dryL == expected && dryR == -expected);
+    }
 }
 
 void checkUnvoiced() {

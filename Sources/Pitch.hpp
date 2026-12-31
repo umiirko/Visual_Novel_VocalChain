@@ -13,7 +13,9 @@ class PitchDSP {
 public:
     void prepare(double sampleRate);
     void reset() noexcept;
-    void process(float& left, float& right, const State& state);
+    void process(float& left, float& right, const State& state,
+                 float* alignedLeft = nullptr, float* alignedRight = nullptr);
+    static double latencyForRate(double sampleRate) noexcept;
     double latencySeconds() const;
 
 private:

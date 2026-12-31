@@ -338,7 +338,10 @@ public:
         const bool rateChanged = previous.mSampleRate != next.mSampleRate;
         previous = next;
         notify(kAudioUnitProperty_StreamFormat, scope, 0);
-        if (rateChanged) notify(kAudioUnitProperty_SampleRate, scope, 0);
+        if (rateChanged) {
+            notify(kAudioUnitProperty_SampleRate, scope, 0);
+            if (scope == kAudioUnitScope_Output) notify(kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0);
+        }
         return noErr;
     }
 
@@ -469,7 +472,6 @@ OSStatus Unit::renderFrames(AudioUnitRenderActionFlags& flags, const AudioTimeSt
         return lhs.offset() < rhs.offset();
     });
 
-    const float initialPin = values[Pin];
     UInt32 nextEvent = 0;
     for (UInt32 frame = 0; frame < frames; ++frame) {
         while (nextEvent < eventCount && events[nextEvent].offset() <= frame) {
@@ -487,12 +489,13 @@ OSStatus Unit::renderFrames(AudioUnitRenderActionFlags& flags, const AudioTimeSt
         State state{};
         std::copy_n(values.begin(), Count, state.value);
         if (monoOut) state.value[Pan] = defaults[Pan];
-        pitch.process(left, right, state);
+        float alignedLeft = 0, alignedRight = 0;
+        pitch.process(left, right, state, &alignedLeft, &alignedRight);
         tone.process(left, right, state);
         space.process(left, right, state);
         if (dry) {
-            left = dryLeft;
-            right = dryRight;
+            left = alignedLeft;
+            right = alignedRight;
         }
         if (monoOut) left = 0.5f * left + 0.5f * right;
         if (!dry) outputGuard.process(left, right, monoOut);
@@ -505,7 +508,6 @@ OSStatus Unit::renderFrames(AudioUnitRenderActionFlags& flags, const AudioTimeSt
 
     for (UInt32 id = 0; id < parameterCount; ++id)
         if (active[id]) parameters[id].publish(revisions[id], values[id]);
-    if (active[Pin] && values[Pin] != initialPin) notify(kAudioUnitProperty_Latency, 0, 0);
     for (UInt32 index = 0; index < data->mNumberBuffers; ++index)
         data->mBuffers[index].mDataByteSize = frames * output.mBytesPerFrame;
     if (silentOutput) flags |= kAudioUnitRenderAction_OutputIsSilence;
@@ -612,7 +614,6 @@ OSStatus restoreState(Unit& unit, CFDictionaryRef dict) {
 
     for (UInt32 id = 0; id < parameterCount; ++id) unit.parameters[id].set(bounded(id, values[id]));
     unit.bypass = CFSwapInt32BigToHost(words[storedCount+1]) != 0;
-    unit.notify(kAudioUnitProperty_Latency, 0, 0);
     unit.notify(kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0);
     if (name) unit.notify(kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0);
     AudioUnitParameter changed{unit.instance, kAUParameterListener_AnyParameter, kAudioUnitScope_Global, 0};
@@ -789,7 +790,7 @@ OSStatus getProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, A
         case kAudioUnitProperty_LastRenderError:
             return writeProperty(result, unit.lastRenderError.load());
         case kAudioUnitProperty_Latency:
-            return writeProperty(result, !unit.bypass.load() && unit.parameters[Pin].load() >= .5f ? unit.pitch.latencySeconds() : 0.0);
+            return writeProperty(result, PitchDSP::latencyForRate(unit.output.mSampleRate));
         case kAudioUnitProperty_TailTime: {
             double tail = 0;
             for (int profile = 0; profile < 28; ++profile) {
@@ -839,8 +840,7 @@ OSStatus setProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, A
         }
         case kAudioUnitProperty_BypassEffect:
             unit.bypass = readProperty<UInt32>(data) != 0;
-            unit.notify(kAudioUnitProperty_Latency, 0, 0);
-            break;
+                    break;
         case kAudioUnitProperty_OfflineRender:
             unit.offline = readProperty<UInt32>(data) != 0;
             break;
@@ -934,9 +934,7 @@ OSStatus setParameter(void* self, AudioUnitParameterID id, AudioUnitScope scope,
         return scheduleParameters(self, &event, 1);
     }
     auto& unit = unitOf(self);
-    const float previous = unit.parameters[id].load();
     unit.parameters[id].set(bounded(id, value));
-    if (id == Pin && previous != bounded(id,value)) unit.notify(kAudioUnitProperty_Latency, 0, 0);
     return noErr;
 }
 

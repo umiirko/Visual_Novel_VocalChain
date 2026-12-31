@@ -76,6 +76,11 @@ void PitchDSP::reset() noexcept {
     targetRatio_ = ratio_ = 1.0;
 }
 
+double PitchDSP::latencyForRate(double rate) noexcept {
+    const double sr = std::clamp(std::isfinite(rate) ? rate : 48000.0, 8000.0, 384000.0);
+    return std::round(sr * DelaySeconds) / sr;
+}
+
 double PitchDSP::latencySeconds() const {
     return nominalDelay_ / sampleRate_;
 }
@@ -156,20 +161,20 @@ PitchDSP::StereoFrame PitchDSP::read(double delay) const {
             interpolate(before[1], audio_[at][1], after[1], following[1], fraction)};
 }
 
-void PitchDSP::process(float& left, float& right, const State& state) {
-    if (audio_.empty()) return;
-
-    const bool enabled = state.value[Pin] >= 0.5f;
-    if (!enabled) {
-        if (wetCount_ > 0) --wetCount_;
-        if (wetCount_ == 0) {
-            if (audioCount_ != 0) reset();
-            return;
-        }
+void PitchDSP::process(float& left, float& right, const State& state,
+                       float* alignedLeft, float* alignedRight) {
+    if (audio_.empty()) {
+        if (alignedLeft) *alignedLeft = left;
+        if (alignedRight) *alignedRight = right;
+        return;
     }
+    const bool enabled = state.value[Pin] >= 0.5f;
+    if (!enabled && wetCount_ > 0) --wetCount_;
     const float selection = state.value[Character];
     const int character = std::isfinite(selection) ? int(std::clamp(selection, 0.0f, 3.0f) + 0.5f) : 0;
 
+    // Keep input history continuously, even when the pitch effect is off.
+    // The expensive pitch analysis is only needed when the effect is enabled.
     decimationSum_ += 0.5 * (double(left) + double(right));
     if (++decimationCount_ == decimation_) {
         detector_[detectorWrite_] = float(decimationSum_ / decimation_);
@@ -177,20 +182,33 @@ void PitchDSP::process(float& left, float& right, const State& state) {
         decimationSum_ = 0.0;
         decimationCount_ = 0;
         detectorCount_ = std::min(detectorCount_ + 1, int(detector_.size()));
-        if (++hopCount_ >= hop_ && detectorCount_ >= window_ + maximumLag_ + 1) {
+        hopCount_ = std::min(hopCount_ + 1, hop_);
+        if (enabled && hopCount_ >= hop_ && detectorCount_ >= window_ + maximumLag_ + 1) {
             hopCount_ = 0;
             analyze(character);
         }
     }
-
     audio_[write_] = {left, right};
     audioCount_ = std::min(audioCount_ + 1, audio_.size());
-    // Keep the input audible until the newly enabled delay has real audio.
-    const auto minimumHistory = std::size_t(nominalDelay_) + 2;
-    if (audioCount_ > minimumHistory) {
+    const auto nominal = std::size_t(nominalDelay_);
+    // AU always reports the nominal delay. Until that much input is available,
+    // output silence, not an early copy; the bypass path uses this same frame.
+    const StereoFrame dry = audioCount_ > nominal ? read(nominalDelay_) : StereoFrame{};
+    left = dry[0]; right = dry[1];
+    if (alignedLeft) *alignedLeft = left;
+    if (alignedRight) *alignedRight = right;
+
+    if (!enabled && wetCount_ == 0) {
+        // Reset the correction state only: resetting the audio ring would
+        // create a timing gap when an automated hairpin toggle is reversed.
+        delay_ = nominalDelay_;
+        ratio_ = targetRatio_ = 1.0;
+        measuredPeriod_ = jump_ = 0.0;
+        note_ = -1;
+        crossfadeRemaining_ = unvoicedFrames_ = 0;
+    } else if (audioCount_ > nominal + 2) {
         ratio_ += smoothing_[character] * (targetRatio_ - ratio_);
-        if (audioCount_ > minimumHistory + std::size_t(wetLength_))
-            delay_ += 1.0 - ratio_;
+        if (audioCount_ > nominal + 2 + std::size_t(wetLength_)) delay_ += 1.0 - ratio_;
 
         if (crossfadeRemaining_ == 0 && measuredPeriod_ > 0.0 &&
             std::abs(delay_ - nominalDelay_) > measuredPeriod_ * 0.5) {
@@ -207,7 +225,8 @@ void PitchDSP::process(float& left, float& right, const State& state) {
             shifted[1] += float(blend * (other[1] - shifted[1]));
             if (--crossfadeRemaining_ == 0) delay_ += jump_;
         }
-        // Reversing the toggle keeps both the blend position and the delay tail.
+        // Both paths share the nominal latency, so selecting the effect cannot
+        // jump between the immediate input and the delayed signal.
         if (enabled && wetCount_ < wetLength_) ++wetCount_;
         const double wet = smoothstep(double(wetCount_) / wetLength_);
         left += float(wet * (shifted[0] - left));

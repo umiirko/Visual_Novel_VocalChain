@@ -11,7 +11,7 @@ An independent audio plug-in inspired by 1990s–2000s visual novels.
 
 ## Waifu Audio
 
-**2.1.2 Preview · Audio Unit (AUv2) · Visual Novel Vocal Chain**
+**2.1.3 Preview · Audio Unit (AUv2) · Visual Novel Vocal Chain**
 
 <p align="center">
   <img src="docs/images/waifu-audio.png" alt="Waifu Audio 2.1.1 editor, church scene and character interaction menu" width="640">
@@ -49,7 +49,7 @@ A visual-novel-inspired Vocal Chain that personifies your audio as a character. 
 
 - 공간 효과는 실측 IR이 아닌 합성 모델입니다. / Spatial effects are synthesized, not measured IRs.
 
-- 위 이미지는 2.1.1의 실제 편집기 캡처이며, 2.1.2에서 편집기 외형은 변경되지 않았습니다. / Actual 2.1.1 editor capture; the editor is unchanged in 2.1.2.
+- 위 이미지는 2.1.1의 실제 편집기 캡처이며, 2.1.3에서 편집기 외형은 변경되지 않았습니다. / Actual 2.1.1 editor capture; the editor is unchanged in 2.1.3.
 - Apple Silicon 전용 AUv2로 macOS 13 이상을 대상으로 빌드하며 macOS 15.8.5에서 소스 빌드·독립 AU 호스트 검증을 완료했습니다. 다른 Mac·macOS·DAW의 설치 및 실제 세션 호환성은 별도 검증이 필요합니다. / Apple Silicon-only AUv2, targeting macOS 13+, built and tested on macOS 15.8.5 with an independent AU host. Other Macs, OS versions and DAW workflows are not verified.
 - 현재 소스는 Preview이며 로컬 ad-hoc 서명 개발 빌드입니다. 공증된 설치 프로그램이나 배포 바이너리가 아닙니다. / This is a locally signed development build, not a notarized installer.
 - Waifu Audio의 캐릭터·배경은 이 프로젝트용으로 생성한 이미지입니다. 도트 글꼴의 출처와 라이선스 고지는 [Assets/Fonts](Assets/Fonts/)를 참고하세요. 코드는 [GPLv3](LICENSE)로 제공되며 글꼴과 그림은 별도 조건을 따릅니다. / Waifu Audio's character and background artwork was generated for the project. The code is licensed under [GPLv3](LICENSE); fonts and artwork are subject to separate notices.
@@ -62,9 +62,9 @@ A visual-novel-inspired Vocal Chain that personifies your audio as a character. 
 
 ## 출력 안전성 / Output safety
 
-2.1.2는 처리 경로에 스테레오 연동 샘플 피크 보호를 적용합니다. −0.3 dBFS를 넘지 않도록 순간 게인을 줄이고 서서히 복원합니다. 바이패스는 원본을 그대로 전달합니다. True-peak 리미터는 아니며 후단의 레벨은 별도로 관리해야 합니다. / A stereo-linked sample-peak guard reduces gain above −0.3 dBFS and releases gradually. Bypass passes through the original signal. This is not a true-peak limiter; downstream levels still need monitoring.
+2.1.2는 처리 경로에 스테레오 연동 샘플 피크 보호를 적용합니다. −0.3 dBFS를 넘지 않도록 순간 게인을 줄이고 서서히 복원합니다. 바이패스는 고정 지연만 적용한 원본을 전달합니다. True-peak 리미터는 아니며 후단의 레벨은 별도로 관리해야 합니다. / A stereo-linked sample-peak guard reduces gain above −0.3 dBFS and releases gradually. Bypass passes through the original signal with the same fixed latency. This is not a true-peak limiter; downstream levels still need monitoring.
 
-머리핀 Pitch Correction을 켜면 약 32 ms 지연이 생깁니다. 재생 중 전환할 때 DAW별 지연 보상 동작은 별도 검증이 필요합니다. / Pitch Correction adds about 32 ms latency when enabled; host compensation during playback toggles remains unverified.
+2.1.3은 머리핀 및 내부 바이패스 상태와 관계없이 약 32 ms의 고정 지연을 보고합니다. 44.1·48·96 kHz 독립 AU 호스트에서 실제 첫 임펄스와 보고 지연의 일치 및 자동화 전환을 검증했습니다. DAW의 실시간 저지연 모니터링에는 플러그인을 제거하는 편이 좋습니다. / 2.1.3 reports a fixed ~32 ms latency regardless of Pitch Correction or internal bypass. Impulse alignment and automated toggles passed independent AU-host tests at 44.1, 48 and 96 kHz. Remove the plug-in from a live-monitoring path if low latency is needed.
 
 [변경 내역 / Change log](CHANGELOG.md)
 

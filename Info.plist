@@ -4,8 +4,8 @@
 <key>CFBundleIdentifier</key><string>audio.waifu.effect</string>
 <key>CFBundleName</key><string>Waifu Audio</string>
 <key>CFBundlePackageType</key><string>BNDL</string>
-<key>CFBundleVersion</key><string>2.1.2</string>
-<key>CFBundleShortVersionString</key><string>2.1.2</string>
+<key>CFBundleVersion</key><string>2.1.3</string>
+<key>CFBundleShortVersionString</key><string>2.1.3</string>
 <key>AudioComponents</key><array><dict>
 <key>name</key><string>Waifu Audio: Waifu Audio</string>
 <key>description</key><string>소리와 나누는 이야기</string>
@@ -13,6 +13,6 @@
 <key>manufacturer</key><string>Wafu</string>
 <key>type</key><string>aufx</string>
 <key>subtype</key><string>WfA1</string>
-<key>version</key><integer>131330</integer>
+<key>version</key><integer>131331</integer>
 <key>sandboxSafe</key><true/>
 </dict></array></dict></plist>
