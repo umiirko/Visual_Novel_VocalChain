@@ -40,8 +40,6 @@ A visual-novel-inspired Vocal Chain that personifies your audio as a character. 
 
 **장소 / Locations:** 교실 Classroom · 체육관 Gym · 방 Room · 수영장 Pool · 해변 Beach · 성당 Church · 육교 Footbridge.
 
-공간 효과는 장소의 음향적 특징을 바탕으로 설계한 합성 초기 반사·잔향·딜레이 모델이며, 실제 장소에서 측정한 임펄스 응답을 사용하지 않습니다. / Spatial effects use synthesized early reflections, reverberation and delay inspired by these locations, not measured impulse responses.
-
 
 [소스 / Source](Sources/) · [상세 빌드 안내 / Build guide (KO)](BUILD-KO.txt)
 
@@ -49,12 +47,18 @@ A visual-novel-inspired Vocal Chain that personifies your audio as a character. 
 
 ## 프로젝트 안내 / Project notes
 
+- 공간 효과는 실측 IR이 아닌 합성 모델입니다. / Spatial effects are synthesized, not measured IRs.
+
 - 위 이미지는 2.1.1의 실제 편집기 캡처이며, 2.1.2에서 편집기 외형은 변경되지 않았습니다. / Actual 2.1.1 editor capture; the editor is unchanged in 2.1.2.
 - Apple Silicon 전용 AUv2로 macOS 13 이상을 대상으로 빌드하며 macOS 15.8.5에서 소스 빌드·독립 AU 호스트 검증을 완료했습니다. 다른 Mac·macOS·DAW의 설치 및 실제 세션 호환성은 별도 검증이 필요합니다. / Apple Silicon-only AUv2, targeting macOS 13+, built and tested on macOS 15.8.5 with an independent AU host. Other Macs, OS versions and DAW workflows are not verified.
 - 현재 소스는 Preview이며 로컬 ad-hoc 서명 개발 빌드입니다. 공증된 설치 프로그램이나 배포 바이너리가 아닙니다. / This is a locally signed development build, not a notarized installer.
-- Waifu Audio의 캐릭터·배경은 이 프로젝트용으로 생성한 이미지입니다. 도트 글꼴의 출처와 라이선스 고지는 [Assets/Fonts](Assets/Fonts/)를 참고하세요. 전체 프로젝트의 공개 재배포 라이선스는 별도로 지정되지 않았습니다. / Waifu Audio's character and background artwork was generated for the project. See the [font notices](Assets/Fonts/); no repository-wide redistribution license has been specified.
+- Waifu Audio의 캐릭터·배경은 이 프로젝트용으로 생성한 이미지입니다. 도트 글꼴의 출처와 라이선스 고지는 [Assets/Fonts](Assets/Fonts/)를 참고하세요. 코드는 [GPLv3](LICENSE)로 제공되며 글꼴과 그림은 별도 조건을 따릅니다. / Waifu Audio's character and background artwork was generated for the project. The code is licensed under [GPLv3](LICENSE); fonts and artwork are subject to separate notices.
 
 ---
+
+## 라이선스 / License
+
+소프트웨어 코드, 빌드·테스트 스크립트 및 프로젝트 문서는 **GPL-3.0-only**입니다. 원화·배경·스크린샷과 글꼴에는 이 GPL 라이선스가 적용되지 않습니다. 별도 조건은 [ASSET-NOTICE.md](ASSET-NOTICE.md)를 참고하세요. / The original software code, build/test scripts and project documentation are licensed under GPL-3.0-only. Artwork, screenshots and fonts are excluded; see [ASSET-NOTICE.md](ASSET-NOTICE.md).
 
 ## 출력 안전성 / Output safety
 
