@@ -4,6 +4,7 @@
 #include "Check.hpp"
 #include <dlfcn.h>
 #include <cstdlib>
+#include <initializer_list>
 @interface ClockDelta : NSObject
 @property CGFloat scrollingDeltaY;
 @property NSEventPhase phase;
@@ -16,6 +17,12 @@ NSButton* findButton(NSView *v,NSString *title){
  if(v.hidden)return nil;
  if([v isKindOfClass:NSButton.class] && [((NSButton*)v).title isEqual:title])return (NSButton*)v;
  for(NSView *child in v.subviews)if(auto b=findButton(child,title))return b;
+ return nil;
+}
+NSButton* findTag(NSView* v,NSInteger tag) {
+ if(v.hidden || v.isAccessibilityHidden) return nil;
+ if([v isKindOfClass:NSButton.class] && ((NSButton*)v).tag==tag) return (NSButton*)v;
+ for(NSView* child in v.subviews) if(auto button=findTag(child,tag)) return button;
  return nil;
 }
 // Hit-test through the entire view hierarchy; performClick alone bypasses mapping.
@@ -60,7 +67,7 @@ int main(){ @autoreleasepool {
    CHECK(binary);
    auto factory=reinterpret_cast<AudioComponentFactoryFunction>(dlsym(binary,"WaifuFactory"));
    CHECK(factory);
-   c=AudioComponentRegister(&d,CFSTR("Visual Novel VocalChain: Local Preview"),131332,factory);
+   c=AudioComponentRegister(&d,CFSTR("Visual Novel VocalChain: Local Preview"),196608,factory);
  } else c=AudioComponentFindNext(nullptr,&d);
  CHECK(c);
  AudioUnit u=nullptr; CHECK(!AudioComponentInstanceNew(c,&u)); CHECK(!AudioUnitInitialize(u));
@@ -155,6 +162,7 @@ int main(){ @autoreleasepool {
    CFRelease(cg);
  };
  scroll(1);check(1,0);scroll(-1);check(1,1);
+ click(@"자세히 보기");capture(@"time-detail");click(@"닫기");
  pointer(NSEventTypeLeftMouseDown,0);pointer(NSEventTypeLeftMouseDragged,-176);pointer(NSEventTypeLeftMouseUp,-176);check(1,12.f/23);
  int placeIndex=0;
  for(NSString* place in @[@"교실",@"체육관",@"방",@"수영장",@"해변",@"성당",@"육교"]) {
@@ -176,15 +184,67 @@ int main(){ @autoreleasepool {
  CHECK(!AudioUnitSetParameter(u,3,0,0,0,0));
  CHECK(!AudioUnitSetParameter(u,2,0,0,0,0));
  runFor(.35);
- int character=0;
- for(NSString *who in @[@"츤데레",@"쿨데레",@"얀데레",@"메가데레"]){
+ for(int character=0;character<4;++character){
+   CHECK(!AudioUnitSetParameter(u,15,0,0,0,0)); runFor(.1);
    click(@"캐릭터 선택");
    if(!character) capture(@"characters");
-   click(who);check(8,character);
-   runFor(.15);
-   capture([NSString stringWithFormat:@"character%d",character++]);
+   NSButton* preview=findTag(v,500+character); CHECK(preview); [preview performClick:nil];
+   check(15,1<<character);
+   click(@"닫기"); runFor(.15);
+   capture([NSString stringWithFormat:@"character%d",character]);
  }
- click(@"캐릭터 선택");click(@"쿨데레");check(8,1);
+ CHECK(!AudioUnitSetParameter(u,15,0,0,0,0)); runFor(.1);
+ click(@"캐릭터 선택"); NSButton* cool=findTag(v,501); CHECK(cool); [cool performClick:nil];
+ check(15,2);
+ for(int i:{0,2,3}) {
+    [findTag(v,500+i) performClick:nil];
+    if(i!=3) {
+        click(@"닫기");runFor(.15);capture(i==0?@"duo":@"trio");click(@"캐릭터 선택");
+    }
+ }
+ check(15,15);capture(@"four-on");click(@"닫기");runFor(.25);capture(@"ensemble");
+ auto selectVoice=[&](int i){
+    auto button=findTag(v,800+i); CHECK(button && !button.hidden);
+    auto center=[button convertPoint:NSMakePoint(NSMidX(button.bounds),NSMidY(button.bounds)) toView:v.superview];
+    CHECK([v hitTest:center]==button);
+    [button performClick:nil];check(8,i);
+ };
+ selectVoice(0);click(@"꼭 안기");check(0,1);
+ selectVoice(2);check(0,0);click(@"상냥하게 쓰다듬기");check(6,.25f);
+ selectVoice(3);check(6,0);click(@"머리핀 꽂아주기");check(7,1);
+ selectVoice(1);check(7,0);click(@"칭찬하기");check(2,.25f);
+ selectVoice(0);check(0,1);check(6,0);check(7,0);check(2,0);
+ selectVoice(2);check(6,.25f);check(0,0);check(7,0);
+ click(@"더욱 쓰다듬기");runFor(.08);capture(@"individual");
+ selectVoice(3);check(7,1);check(6,0);check(2,0);
+ NSLog(@"인물별 포옹·쓰다듬기·칭찬·머리핀 독립 조작 확인");
+ click(@"→");runFor(.32);click(@"→");runFor(.32);
+ float moved=0;CHECK(!AudioUnitGetParameter(u,4,0,0,&moved));CHECK(moved>.9f);
+ capture(@"exchange");
+ [findTag(v,801) performClick:nil];check(8,1);
+ click(@"캐릭터 선택");
+ for(int i:{0,2,3}) [findTag(v,500+i) performClick:nil];
+ check(15,2);click(@"닫기");
+ CHECK(!AudioUnitSetParameter(u,4,0,0,.5,0));runFor(.15);
+ click(@"설정"); click(@"세부 설정");
+ NSButton* dial=findTag(v,700);CHECK(dial);
+ auto turn=[&](NSEventType type,int y,int clicks=1) {
+    auto e=[NSEvent mouseEventWithType:type location:NSMakePoint(100,y) modifierFlags:0 timestamp:0
+        windowNumber:w.windowNumber context:nil eventNumber:1 clickCount:clicks pressure:1];
+    if(type==NSEventTypeLeftMouseDown) [dial mouseDown:e];
+    else if(type==NSEventTypeLeftMouseUp) [dial mouseUp:e];
+    else [dial mouseDragged:e];
+ };
+ turn(NSEventTypeLeftMouseDown,100);turn(NSEventTypeLeftMouseDragged,106);turn(NSEventTypeLeftMouseUp,106);check(10,6750);
+ turn(NSEventTypeLeftMouseDown,106,2);turn(NSEventTypeLeftMouseUp,106);check(10,6500);
+ deltaEvent.scrollingDeltaY=16;deltaEvent.phase=NSEventPhaseBegan;[dial scrollWheel:(NSEvent*)deltaEvent];check(10,6750);
+ for(int i=1;i<5;++i) {
+    NSButton* knob=findTag(v,700+i);CHECK(knob);
+    [knob keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+         windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:i==3?125:126]];
+ }
+ check(11,1);check(12,1);check(13,.95f);check(14,45);capture(@"manual");
+ click(@"닫기");
  click(@"상냥하게 쓰다듬기");check(6,.25);
  for(int i=2;i<=4;i++){click(@"더욱 쓰다듬기");check(6,i*.25);}
  capture(@"stroke");click(@"자세히 보기");capture(@"stroke-detail");click(@"닫기");
@@ -192,9 +252,9 @@ int main(){ @autoreleasepool {
  click(@"머리핀 꽂아주기");check(7,1);capture(@"pin");
  click(@"자세히 보기");capture(@"pin-detail");click(@"닫기");
  click(@"머리핀 빼기");check(7,0);
- click(@"설정");click(@"日本語");check(9,1);capture(@"settings-ja");click(@"閉じる");
+ click(@"설정");click(@"日本語");check(9,1);capture(@"settings-ja");click(@"詳細設定");capture(@"manual-ja");click(@"閉じる");
  click(@"ヘアピンをつける");check(7,1);capture(@"japanese");
- click(@"設定");click(@"English");check(9,2);capture(@"settings-en");click(@"Close");
+ click(@"設定");click(@"English");check(9,2);capture(@"settings-en");click(@"Manual");capture(@"manual-en");click(@"Close");
  click(@"Remove the hairpin");check(7,0);capture(@"english");
  click(@"Settings");click(@"한국어");check(9,0);click(@"닫기");
  auto panValue=[&](){float p;CHECK(!AudioUnitGetParameter(u,4,0,0,&p));return p;};
@@ -222,6 +282,29 @@ int main(){ @autoreleasepool {
  float original=panValue();
  click(@"→");runFor(.46);check(4,original+.05f);
  click(@"←");runFor(.46);check(4,original);
+ // Exercise every nonempty membership and each image toggle through the actual panel.
+ for (int mask=1;mask<16;++mask) {
+    CHECK(!AudioUnitSetParameter(u,15,0,0,mask,0)); runFor(.08);
+    click(@"캐릭터 선택");
+    if(mask==5) capture(@"mixed");
+    for(int i=0;i<4;++i) {
+       NSButton* choice=findTag(v,500+i); CHECK(choice && choice.enabled);
+       [choice performClick:nil]; check(15,mask^(1<<i));
+       choice=findTag(v,500+i); CHECK(choice); [choice performClick:nil]; check(15,mask);
+    }
+    click(@"닫기"); runFor(.08);
+ }
+ CHECK(!AudioUnitSetParameter(u,15,0,0,5,0)); runFor(.12);
+ selectVoice(0); click(@"설정"); click(@"세부 설정");
+ capture(@"manual-multi");
+ NSButton* multiDial=findTag(v,700); CHECK(multiDial);
+ float otherBefore=0; CHECK(!AudioUnitGetParameter(u,16+2*10+5,0,0,&otherBefore));
+ [multiDial keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+      windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:126]];
+ float edited=0; CHECK(!AudioUnitGetParameter(u,16+5,0,0,&edited));
+ CHECK(fabs(edited-6750)<.001); check(16+2*10+5,otherBefore);
+ click(@"닫기");
+ NSLog(@"활성 조합 15개, 이미지 토글과 다중 캐릭터 세부 설정 확인");
  w.contentView=nil;
  NSLog(@"640×480 시계·인물·세 언어·동작 화면 검사 통과, 컨트롤 기본 서체 %@",face);
 } }

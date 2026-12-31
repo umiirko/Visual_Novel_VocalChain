@@ -418,8 +418,9 @@ void drawCast(CGContextRef context,int character,int pose,float pan,float motion
 }
 } // namespace
 
-NSImage* WAScene(int place, float time, float warmth, float hug, float pan,
-                 float motion, float idle, bool blink, int character, bool pin) {
+static NSImage* sceneImpl(int place, float time, float warmth, float hug, float pan,
+                 float motion, float idle, bool blink, int character, bool pin,
+                 const float* warms, const float* hugs, const float* pans, const bool* pins, const int* people, int count,unsigned blinkMask=0) {
     static const Artwork art;
     auto surface = raster(sceneWidth, sceneHeight, false);
     if (!surface) return nil;
@@ -431,6 +432,16 @@ NSImage* WAScene(int place, float time, float warmth, float hug, float pan,
     const int hour=std::lround(unitValue(time,0.5f)*23);
     const float day=std::clamp(.5f+.7f*std::cos((hour-12)*3.14159265f/12),0.f,1.f);
     drawBackdrop(context,std::clamp(place,0,places-1),hour);
+    const int n = people ? count : 1;
+    for (int i=0; i<n; ++i) {
+    if (people) { character=people[i]; blink=(blinkMask&(1u<<character))!=0; warmth=warms[i]; hug=hugs[i]; pan=pans[i]; pin=pins[i]; motion=0; }
+    CGContextSaveGState(context);
+    if (people && count > 1) {
+        const float scale=WACastScale(count);
+        CGContextTranslateCTM(context,std::round(WACastX(count,pan)-scale*320),0);
+        CGContextScaleCTM(context,scale,scale);
+        pan=.5f;
+    }
     const int pose=poseFor(unitValue(warmth,0),unitValue(hug,0));
     if (character>=0 && character<3) {
         drawCast(context,character,pose,unitValue(pan,.5f),motion,day,idle,blink,pin);
@@ -471,9 +482,21 @@ NSImage* WAScene(int place, float time, float warmth, float hug, float pan,
 
     if (pin) hairClip(context,int(center)-42, int(rect.origin.y+height)-52);
     }
+    CGContextRestoreGState(context);
+    }
     const Image frame(CGBitmapContextCreateImage(context));
     if (!frame) return nil;
     NSImage* image = [[NSImage alloc] initWithSize:NSMakeSize(sceneWidth, sceneHeight)];
     [image addRepresentation:[[NSBitmapImageRep alloc] initWithCGImage:frame.get()]];
     return image;
+}
+
+NSImage* WAScene(int place, float time, float warmth, float hug, float pan,
+                 float motion, float idle, bool blink, int character, bool pin) {
+    return sceneImpl(place,time,warmth,hug,pan,motion,idle,blink,character,pin,nullptr,nullptr,nullptr,nullptr,nullptr,0);
+}
+NSImage* WAMultiScene(int place, float time, const float* warmth, const float* hug,
+                      const float* pan, const bool* pin, const int* characters, int count,
+                      float idle, unsigned blinkMask) {
+    return sceneImpl(place,time,0,0,.5f,0,idle,false,0,false,warmth,hug,pan,pin,characters,count,blinkMask);
 }

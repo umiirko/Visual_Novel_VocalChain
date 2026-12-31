@@ -7,6 +7,19 @@
 using namespace waifu;
 
 int main() {
+    for(int lang=0;lang<3;++lang) {
+        Game test;
+        test.state.value[Language]=lang;
+        test.state.value[PitchAmount]=0;
+        CHECK(apply(test,Action::Pin).message.find("0%")!=std::string::npos);
+        for(int hour=0;hour<24;++hour) {
+            auto e=apply(test,Action::Time,hour/23.f);
+            auto rows=detailRows(e);
+            CHECK(rows.size()==7 && rows[6].after==80);
+            CHECK(std::abs(rows[3].after+rows[4].after+rows[5].after-100)<1e-6);
+            if(hour%6==0) CHECK(rows[3+(hour<=12?hour/6:1)].after>99.99);
+        }
+    }
     Game g;
     auto hug = apply(g, Action::Hug, 2.0f);
     CHECK(hug.valid && hug.param == Hug && hug.after.value[Hug] == 1.0f);
@@ -48,11 +61,11 @@ int main() {
     Game scene;
     constexpr float noon = 12.f / 23;
     auto afternoon = apply(scene, Action::Time, 17.f / 23);
-    CHECK(afternoon.message.find("줄었다") != std::string::npos);
+    CHECK(afternoon.message.find("저녁") != std::string::npos);
     auto morning = apply(scene, Action::Time, 7.f / 23);
-    CHECK(morning.message.find("그대로") != std::string::npos);
+    CHECK(morning.message.find("아침") != std::string::npos);
     auto midday = apply(scene, Action::Time, 0.52f);
-    CHECK(midday.after.value[Time] == noon && midday.message.find("커졌다") != std::string::npos);
+    CHECK(midday.after.value[Time] == noon && midday.message.find("낮") != std::string::npos);
 
     for (int language = 0; language < 3; ++language) {
         Game localized;
@@ -92,7 +105,7 @@ int main() {
             const auto pin = apply(localized, Action::Pin);
             CHECK(pin.valid && pin.param == Pin && pin.after.value[Pin] == 1);
             CHECK(pin.message.find("Pitch Correction") != std::string::npos);
-            CHECK(detailRows(pin)[0].after == pitchAmount(character) * 100);
+            CHECK(detailRows(pin)[0].after == pitchAmount(character) * pin.after.value[PitchAmount] * 100);
             const auto unpin = apply(localized, Action::Pin);
             CHECK(unpin.valid && unpin.after.value[Pin] == 0 && detailRows(unpin)[0].after == 0);
             CHECK(unpin.message != pin.message);

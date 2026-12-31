@@ -7,7 +7,7 @@ extern "C" AudioComponentPlugInInterface* WaifuFactory(const AudioComponentDescr
 
 int main() {
     AudioComponentDescription description{'aufx', 'WfA1', 'Wafu', 0, 0};
-    constexpr UInt32 expectedVersion = 0x00020104;
+    constexpr UInt32 expectedVersion = 0x00030000;
     const auto component = AudioComponentRegister(&description, CFSTR("Visual Novel VocalChain: 독립 등록 검증"),
                                                    expectedVersion, WaifuFactory);
     CHECK(component);
@@ -30,5 +30,5 @@ int main() {
     CFRelease(saved);
     CHECK(AudioUnitUninitialize(unit) == noErr);
     CHECK(AudioComponentInstanceDispose(unit) == noErr);
-    std::puts("AU 2.0 독립 등록과 기본 상태 복원 통과");
+    std::puts("AU 3.0 독립 등록과 기본 상태 복원 통과");
 }

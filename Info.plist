@@ -4,8 +4,8 @@
 <key>CFBundleIdentifier</key><string>audio.waifu.effect</string>
 <key>CFBundleName</key><string>Visual Novel VocalChain</string>
 <key>CFBundlePackageType</key><string>BNDL</string>
-<key>CFBundleVersion</key><string>2.1.4</string>
-<key>CFBundleShortVersionString</key><string>2.1.4</string>
+<key>CFBundleVersion</key><string>3.0.0</string>
+<key>CFBundleShortVersionString</key><string>3.0.0</string>
 <key>AudioComponents</key><array><dict>
 <key>name</key><string>umiirko: Visual Novel VocalChain</string>
 <key>description</key><string>소리와 나누는 이야기</string>
@@ -13,6 +13,6 @@
 <key>manufacturer</key><string>Wafu</string>
 <key>type</key><string>aufx</string>
 <key>subtype</key><string>WfA1</string>
-<key>version</key><integer>131332</integer>
+<key>version</key><integer>196608</integer>
 <key>sandboxSafe</key><true/>
 </dict></array></dict></plist>

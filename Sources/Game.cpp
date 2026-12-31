@@ -125,11 +125,14 @@ std::string eventMessage(const State& before, const State& after, Param param) {
             return increased ? local(lang, {"더 꼭 안아서 Compressor의 압축이 강해졌다.", "強く抱きしめてCompressorの圧縮が強まりました。", "Hugging tighter increased Compressor strength."})
                              : local(lang, {"포옹을 풀어서 Compressor의 압축이 약해졌다.", "腕を緩めてCompressorの圧縮が弱まりました。", "Loosening the hug reduced Compressor strength."});
         case Time: {
+            const int hour = hourFor(after.value[Time]);
+            const int period = hour >= 5 && hour < 10 ? 0 : hour >= 10 && hour < 17 ? 1 : hour >= 17 && hour < 21 ? 2 : 3;
+            const Localized names[] = {{"아침", "朝", "morning"}, {"낮", "昼", "daytime"}, {"저녁", "夕方", "evening"}, {"밤", "夜", "night"}};
             const double change = toneFor(after).highShelfDb - toneFor(before).highShelfDb;
-            if (std::abs(change) < 1e-5)
-                return local(lang, {"시간을 바꿨지만 EQ 고역은 그대로다.", "時刻を変えてもEQの高域は同じです。", "Changing the hour kept the same EQ high gain."});
-            return change > 0 ? local(lang, {"밝은 시간대로 옮겨 EQ 고역이 커졌다.", "明るい時間帯に移り、EQの高域が上がりました。", "A brighter hour raised EQ highs."})
-                              : local(lang, {"어두운 시간대로 옮겨 EQ 고역이 줄었다.", "暗い時間帯に移り、EQの高域が下がりました。", "A darker hour lowered EQ highs."});
+            const Localized up = {" 시간대로 바뀌어 EQ 고역이 증가하고 Low Cut이 조정됐다.", "になり、EQ高域が増加しLow Cutが変化しました。", ": EQ highs increased and Low Cut changed."};
+            const Localized down = {" 시간대로 바뀌어 EQ 고역이 감소하고 Low Cut이 조정됐다.", "になり、EQ高域が減少しLow Cutが変化しました。", ": EQ highs decreased and Low Cut changed."};
+            const Localized same = {" 시간대로 바뀌었지만 EQ와 Low Cut은 그대로다.", "になりましたが、EQとLow Cutは変わりません。", ": EQ and Low Cut stayed the same."};
+            return std::string(names[period][lang]) + local(lang, std::abs(change)<1e-5 ? same : change>0 ? up : down);
         }
         case Warmth:
             return increased ? local(lang, {"칭찬으로 홍조가 짙어져 Saturation이 강해졌다.", "褒められて頬が赤くなり、Saturationが強まりました。", "Praise deepened her blush and increased Saturation."})
@@ -139,6 +142,8 @@ std::string eventMessage(const State& before, const State& after, Param param) {
             return increased ? local(lang, {"쓰다듬어서 De-esser의 치찰음 억제가 강해졌다.", "撫でてDe-esserの歯擦音抑制が強まりました。", "Stroking strengthened De-esser sibilance reduction."})
                              : local(lang, {"손을 거둬 De-esser의 치찰음 억제가 풀렸다.", "手を離してDe-esserの歯擦音抑制が解除されました。", "Withdrawing your hand released De-esser reduction."});
         case Pin:
+            if(increased && after.value[PitchAmount]==0)
+                return local(lang, {"머리핀을 꽂았지만 Pitch Correction 강도가 0%여서 음정은 그대로다.", "ヘアピンをつけましたが、Pitch Correctionの強さが0%なので音程は変わりません。", "Hairpin on. Pitch Correction is at 0%, so the pitch stays unchanged."});
             return increased ? local(lang, {"머리핀을 꽂아 음정이 고정되도록 Pitch Correction이 적용됐다.", "ヘアピンをつけ、音程を固定するPitch Correctionが効きました。", "Adding the hairpin applied Pitch Correction to lock the pitch."})
                              : local(lang, {"머리핀을 빼 Pitch Correction이 꺼지고 원래 음정으로 돌아왔다.", "ヘアピンを外し、Pitch Correctionが切れて元の音程に戻りました。", "Removing the hairpin disabled Pitch Correction and restored the original pitch."});
         case Character:
@@ -146,7 +151,7 @@ std::string eventMessage(const State& before, const State& after, Param param) {
         case Pan:
         case Seconds:
         case Language:
-        case Count: return {};
+        default: return {};
     }
     return {};
 }
@@ -165,7 +170,7 @@ Detail deessRow(int lang, const Tone& before, const Tone& after) {
 }
 Detail pitchRow(int lang, const State& before, const State& after) {
     const auto correction = [](const State& state) {
-        return state.value[Pin] >= 0.5f ? pitchAmount(characterOf(state)) * 100 : 0;
+        return state.value[Pin] >= 0.5f ? pitchAmount(characterOf(state)) * std::clamp(double(state.value[PitchAmount]), 0.0, 1.0) * 100 : 0;
     };
     return {local(lang, {"Pitch Correction 보정량", "Pitch Correction 補正量", "Pitch Correction amount"}), "%", correction(before), correction(after)};
 }
@@ -254,7 +259,13 @@ std::vector<Detail> detailRows(const Event& event) {
         case Hug:
             return {{local(lang, {"Compressor 임계값", "Compressor しきい値", "Compressor threshold"}), "dBFS", before.threshold, after.threshold},
                     ratioRow(lang, before, after)};
-        case Time: return {shelfRow(lang, before, after)};
+        case Time: return {shelfRow(lang, before, after),
+            {local(lang, {"EQ 250 Hz 이득", "EQ 250 Hz ゲイン", "EQ 250 Hz gain"}), "dB", before.lowBellDb, after.lowBellDb},
+            {local(lang, {"EQ 2000 Hz 이득", "EQ 2000 Hz ゲイン", "EQ 2000 Hz gain"}), "dB", before.midBellDb, after.midBellDb},
+            {local(lang, {"Low Cut 2차 목표", "Low Cut 2次 目標", "Low Cut 2-pole target"}), "%", 100*cutWeights(before.lowCutOrder)[0], 100*cutWeights(after.lowCutOrder)[0]},
+            {local(lang, {"Low Cut 3차 목표", "Low Cut 3次 目標", "Low Cut 3-pole target"}), "%", 100*cutWeights(before.lowCutOrder)[1], 100*cutWeights(after.lowCutOrder)[1]},
+            {local(lang, {"Low Cut 4차 목표", "Low Cut 4次 目標", "Low Cut 4-pole target"}), "%", 100*cutWeights(before.lowCutOrder)[2], 100*cutWeights(after.lowCutOrder)[2]},
+            {local(lang, {"Low Cut 주파수", "Low Cut 周波数", "Low Cut frequency"}), "Hz", 80, 80}};
         case Warmth:
             return {tapeRow(lang, before, after),
                     {local(lang, {"Saturation 진공관 혼합", "Saturation 真空管量", "Saturation tube mix"}), "%", before.tube * 100, after.tube * 100}};
@@ -290,7 +301,7 @@ std::vector<Detail> detailRows(const Event& event) {
         case Pan:
         case Seconds:
         case Language:
-        case Count: return {};
+        default: return {};
     }
     return {};
 }

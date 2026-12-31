@@ -56,11 +56,15 @@ Tone toneFor(const State& state) {
     return {
         -12 + (profile.threshold + 12) * hug,
         1 + (profile.ratio - 1) * hug,
-        profile.shelf * brightness,
+        -0.25 * profile.shelf * brightness,
         profile.tape * warmth,
         profile.tube * warmth,
         profile.deessDb * unit(state.value[Stroke]),
-        profile.deessHz,
+        std::isfinite(state.value[DeessHz]) ? std::clamp(double(state.value[DeessHz]), 3000.0, 10000.0) : 6500.0,
+        1.15 * brightness * (0.88 + 0.08 * characterIndex(state.value[Character])),
+        -1.5 * brightness * (0.88 + 0.08 * characterIndex(state.value[Character])),
+        3.0 + brightness, 0.55 + 0.04 * characterIndex(state.value[Character]),
+        0.85 + 0.06 * characterIndex(state.value[Character]), 0.85 + 0.04 * characterIndex(state.value[Character]),
     };
 }
 
@@ -69,7 +73,7 @@ void ToneDSP::updateTargets(const State& state) {
     const float warmth = unit(state.value[Warmth]), stroke = unit(state.value[Stroke]);
     const int character = characterIndex(state.value[Character]);
     if (hug == lastHug && time == lastTime && warmth == lastWarmth &&
-        stroke == lastStroke && character == lastCharacter) return;
+        stroke == lastStroke && state.value[DeessHz] == lastDeessHz && character == lastCharacter) return;
 
     const bool initialState = lastCharacter < 0;
     lastHug = hug;
@@ -77,23 +81,54 @@ void ToneDSP::updateTargets(const State& state) {
     lastWarmth = warmth;
     lastStroke = stroke;
     lastCharacter = character;
+    lastDeessHz = state.value[DeessHz];
     const Tone tone = toneFor(state);
     target.threshold = linearGain(tone.threshold);
     target.compression = 1 - 1 / tone.ratio;
-    target.shelf = linearGain(tone.highShelfDb);
+    const auto mix=cutWeights(tone.lowCutOrder);
+    target.cut3=mix[1];
+    target.cut4=mix[2];
+    auto coefficients = [&](int index, double frequency, double q, double db, int kind) {
+        const double w = 2*pi*std::min(frequency, sampleRate * 0.45)/sampleRate;
+        const double c=std::cos(w), sn=std::sin(w), A=std::pow(10.0,db/40.0);
+        double b0,b1,b2,a0,a1,a2;
+        if (kind == 0) {
+            const double alpha=sn/(2*q);
+            b0=(1+c)/2; b1=-(1+c); b2=b0; a0=1+alpha; a1=-2*c; a2=1-alpha;
+        } else if (kind == 1) {
+            const double alpha=sn/(2*q);
+            b0=1+alpha*A; b1=-2*c; b2=1-alpha*A; a0=1+alpha/A; a1=-2*c; a2=1-alpha/A;
+        } else {
+            const double alpha=sn/2*std::sqrt((A+1/A)*(1/q-1)+2), beta=2*std::sqrt(A)*alpha;
+            b0=A*((A+1)+(A-1)*c+beta); b1=-2*A*((A-1)+(A+1)*c); b2=A*((A+1)+(A-1)*c-beta);
+            a0=(A+1)-(A-1)*c+beta; a1=2*((A-1)-(A+1)*c); a2=(A+1)-(A-1)*c-beta;
+        }
+        filters[index].target={b0/a0,b1/a0,b2/a0,a1/a0,a2/a0};
+    };
+    coefficients(0,80,0.7071067811865476,0,0);
+    cutFilters[0].target=filters[0].target;
+    coefficients(0,80,1.0,0,0);
+    cutFilters[1].target=filters[0].target;
+    coefficients(0,80,0.541196100146197,0,0);
+    cutFilters[2].target=filters[0].target;
+    coefficients(0,80,1.306562964876377,0,0);
+    coefficients(1,250,tone.lowQ,tone.lowBellDb,1);
+    coefficients(2,2000,tone.midQ,tone.midBellDb,1);
+    coefficients(3,8000,tone.shelfSlope,tone.highShelfDb,2);
     target.tape = tone.tape;
     target.tube = tone.tube;
     target.deess = tone.deessDb;
     // Keep the digital crossover inside the passband at low host sample rates.
     const double cutoff = std::min(tone.deessHz, 0.4 * sampleRate);
     target.deessPole = 1 / (1 + std::tan(pi * cutoff / sampleRate));
-    if (initialState) current = target;
+    if (initialState) { current = target; for (auto& filter : filters) filter.current = filter.target; for (auto& filter : cutFilters) filter.current = filter.target; }
 }
 
 void ToneDSP::prepare(double rate) {
     sampleRate = std::isfinite(rate) ? std::clamp(rate, 8000.0, 384000.0) : 48000;
     controlStep = step(0.015, sampleRate);
-    shelfStep = -std::expm1(-2 * pi * 2400 / sampleRate);
+    for (auto& filter : filters) filter = {};
+    for (auto& filter : cutFilters) filter = {};
     compAttack = step(0.008, sampleRate);
     compRelease = step(0.100, sampleRate);
     peakDecay = std::exp(-1 / (0.065 * sampleRate));
@@ -104,7 +139,7 @@ void ToneDSP::prepare(double rate) {
     envelope = inputPeak = compressedPeak = deessBand = deessFull = 0;
     makeup = 1;
     for (unsigned channel = 0; channel < 2; ++channel)
-        shelfLow[channel] = deessLow[channel] = deessDetectorLow[channel] = 0;
+        deessLow[channel] = deessDetectorLow[channel] = cutFirst[channel] = 0;
 
     lastCharacter = -1;
 }
@@ -113,7 +148,12 @@ void ToneDSP::process(float& left, float& right, const State& state) {
     updateTargets(state);
     current.threshold += controlStep * (target.threshold - current.threshold);
     current.compression += controlStep * (target.compression - current.compression);
-    current.shelf += controlStep * (target.shelf - current.shelf);
+    current.cut3 += controlStep * (target.cut3 - current.cut3);
+    current.cut4 += controlStep * (target.cut4 - current.cut4);
+    for (auto& f : filters) {
+        f.current.b0 += controlStep*(f.target.b0-f.current.b0); f.current.b1 += controlStep*(f.target.b1-f.current.b1);
+        f.current.b2 += controlStep*(f.target.b2-f.current.b2); f.current.a1 += controlStep*(f.target.a1-f.current.a1); f.current.a2 += controlStep*(f.target.a2-f.current.a2);
+    }
     current.tape += controlStep * (target.tape - current.tape);
     current.tube += controlStep * (target.tube - current.tube);
     current.deess += controlStep * (target.deess - current.deess);
@@ -124,10 +164,22 @@ void ToneDSP::process(float& left, float& right, const State& state) {
     double full = 0, sibilance = 0;
     for (unsigned channel = 0; channel < 2; ++channel) {
         double& value = x[channel];
-        double& low = shelfLow[channel];
-        low += shelfStep * (value - low);
-        if (std::abs(low) < 1e-20) low = 0;
-        value = low + current.shelf * (value - low);
+        auto run = [channel](double in, Filter& f) {
+            const auto& c = f.current;
+            const double out=c.b0*in+f.z1[channel];
+            f.z1[channel]=c.b1*in-c.a1*out+f.z2[channel];
+            f.z2[channel]=c.b2*in-c.a2*out;
+            if (std::abs(f.z1[channel])<1e-20) f.z1[channel]=0;
+            if (std::abs(f.z2[channel])<1e-20) f.z2[channel]=0;
+            return out;
+        };
+        // Keep all orders running so switching never starts with stale filter state.
+        const double second=run(value,cutFilters[0]);
+        const double pole=1/(1+std::tan(pi*80/sampleRate));
+        const double third=highPass(run(value,cutFilters[1]),cutFirst[channel],pole);
+        const double fourth=run(run(value,cutFilters[2]),filters[0]);
+        value=second+(third-second)*current.cut3+(fourth-second)*current.cut4;
+        for(int i=1;i<4;++i) value=run(value,filters[i]);
 
         high[channel] = highPass(value, deessLow[channel], current.deessPole);
         const double detected = highPass(high[channel], deessDetectorLow[channel], current.deessPole);

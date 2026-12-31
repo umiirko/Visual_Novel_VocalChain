@@ -51,6 +51,7 @@ double pitchAmount(int character) {
 void PitchDSP::prepare(double sampleRate) {
     sampleRate_ = std::clamp(std::isfinite(sampleRate) ? sampleRate : 48000.0, 8000.0, 384000.0);
     audio_.resize(std::size_t(std::ceil(sampleRate_ * 0.065)) + 4);
+    speedCoefficient_ = 0.0;
     nominalDelay_ = std::round(sampleRate_ * DelaySeconds);
     crossfadeLength_ = int(std::round(sampleRate_ * SpliceSeconds));
     wetLength_ = int(std::round(sampleRate_ * WetTransitionSeconds));
@@ -61,8 +62,6 @@ void PitchDSP::prepare(double sampleRate) {
     window_ = int(std::round(detectorRate_ * 0.020));
     minimumLag_ = int(detectorRate_ / MaximumPitch);
     maximumLag_ = int(std::ceil(detectorRate_ / MinimumPitch));
-    for (std::size_t i = 0; i < smoothing_.size(); ++i)
-        smoothing_[i] = -std::expm1(-1.0 / (sampleRate_ * Characters[i].responseSeconds));
     reset();
 }
 
@@ -143,9 +142,21 @@ void PitchDSP::analyze(int character) {
     measuredPeriod_ = fractionalLag * decimation_;
     const double frequency = detectorRate_ / fractionalLag;
     const double midi = 69.0 + 12.0 * std::log2(frequency / 440.0);
-    if (note_ < 0 || std::abs(note_ - midi) > 0.5 + NoteHysteresis)
-        note_ = int(std::lround(midi));
-    const double adjustment = std::clamp(note_ - midi, -0.5, 0.5) * pitchAmount(character);
+    auto allowed = [this](int note) {
+        const int pc = ((note - key_) % 12 + 12) % 12;
+        constexpr int major = (1<<0)|(1<<2)|(1<<4)|(1<<5)|(1<<7)|(1<<9)|(1<<11);
+        constexpr int minor = (1<<0)|(1<<2)|(1<<3)|(1<<5)|(1<<7)|(1<<8)|(1<<10);
+        return scale_ == 0 || ((scale_ == 1 ? major : minor) & (1 << pc));
+    };
+    int nearest = int(std::lround(midi));
+    double distance = 100.0;
+    for (int candidate = int(std::floor(midi)) - 12; candidate <= int(std::ceil(midi)) + 12; ++candidate) {
+        const double d = std::abs(candidate - midi);
+        if (allowed(candidate) && d < distance) { nearest = candidate; distance = d; }
+    }
+    if (note_ < 0 || !allowed(note_) || std::abs(note_ - midi) > distance + NoteHysteresis)
+        note_ = nearest;
+    const double adjustment = std::clamp(note_ - midi, -2.0, 2.0) * pitchAmount(character) * amount_;
     targetRatio_ = std::exp2(adjustment / 12.0);
 }
 
@@ -167,6 +178,15 @@ void PitchDSP::process(float& left, float& right, const State& state,
         if (alignedLeft) *alignedLeft = left;
         if (alignedRight) *alignedRight = right;
         return;
+    }
+    auto safe = [](float x, float fallback, float lo, float hi) { return std::isfinite(x) ? std::clamp(x, lo, hi) : fallback; };
+    key_ = int(safe(state.value[PitchKey], 0, 0, 11) + .5f);
+    scale_ = int(safe(state.value[PitchScale], 0, 0, 2) + .5f);
+    amount_ = safe(state.value[PitchAmount], 1, 0, 1);
+    const double speed = safe(state.value[PitchSpeed], 40, 5, 250);
+    if (speed != speedMs_ || speedCoefficient_ == 0.0) {
+        speedMs_ = speed;
+        speedCoefficient_ = -std::expm1(-1.0 / (sampleRate_ * speedMs_ * 0.001));
     }
     const bool enabled = state.value[Pin] >= 0.5f;
     if (!enabled && wetCount_ > 0) --wetCount_;
@@ -207,7 +227,7 @@ void PitchDSP::process(float& left, float& right, const State& state,
         note_ = -1;
         crossfadeRemaining_ = unvoicedFrames_ = 0;
     } else if (audioCount_ > nominal + 2) {
-        ratio_ += smoothing_[character] * (targetRatio_ - ratio_);
+        ratio_ += speedCoefficient_ * (targetRatio_ - ratio_);
         if (audioCount_ > nominal + 2 + std::size_t(wetLength_)) delay_ += 1.0 - ratio_;
 
         if (crossfadeRemaining_ == 0 && measuredPeriod_ > 0.0 &&

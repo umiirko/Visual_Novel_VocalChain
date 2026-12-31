@@ -10,25 +10,27 @@ namespace {
 
 constexpr double Pi = 3.14159265358979323846;
 
-double measure(double rate, double frequency, int character) {
+double measure(double rate, double frequency, int character, int key = 0, int scale = 0, float amount = 1, float speed = 40, bool early = false) {
     PitchDSP pitch;
     pitch.prepare(rate);
     State state;
     state.value[Pin] = 1;
     state.value[Character] = float(character);
+    state.value[PitchKey] = float(key); state.value[PitchScale] = float(scale);
+    state.value[PitchAmount] = amount; state.value[PitchSpeed] = speed;
     double firstCrossing = -1.0;
     double lastCrossing = -1.0;
     int crossings = 0;
     float previous = 0.0f;
     double squareSum = 0.0;
     int measuredSamples = 0;
-    for (int i = 0; i < int(rate * 2.0); ++i) {
+    for (int i = 0; i < int(rate * (early ? .18 : 2.0)); ++i) {
         float left = float(0.43 * std::sin(2.0 * Pi * frequency * i / rate));
         float right = -0.25f * left;
         pitch.process(left, right, state);
         CHECK(std::isfinite(left) && std::isfinite(right));
         CHECK(std::abs(right + 0.25f * left) < 1.0e-6f);
-        if (i > int(rate * 0.55)) {
+        if (i > int(rate * (early ? .08 : .55))) {
             squareSum += left * left;
             ++measuredSamples;
             if (left >= 0.0f && previous < 0.0f) {
@@ -113,6 +115,14 @@ void checkUnvoiced() {
 } // namespace
 
 int main() {
+    auto fast=measure(48000,455,2,0,1,1,5,true);
+    auto slow=measure(48000,455,2,0,1,1,250,true);
+    CHECK(fast<slow-4.);
+    std::printf("455 Hz 입력 첫 80~180 ms: 5 ms %.2f Hz, 250 ms %.2f Hz\n",fast,slow);
+    CHECK(std::abs(measure(48000, 446, 2, 0, 0, 0) - 446) < 0.5);
+    CHECK(std::abs(measure(48000, 455, 2, 0, 1) - 440) < 1.0);
+    CHECK(std::abs(measure(48000, 455, 2, 1, 1) - 466.164) < 1.0);
+    CHECK(std::abs(measure(48000, 310, 2, 0, 2) - 311.127) < 1.0);
     checkBypassAndLatency();
     checkUnvoiced();
     for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {

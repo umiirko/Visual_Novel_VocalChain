@@ -26,7 +26,6 @@ private:
 
     std::vector<StereoFrame> audio_;
     std::array<float, 2048> detector_{};
-    std::array<double, 4> smoothing_{};
     double sampleRate_ = 48000.0;
     double detectorRate_ = 8000.0;
     double decimationSum_ = 0.0;
@@ -36,6 +35,8 @@ private:
     double measuredPeriod_ = 0.0;
     double targetRatio_ = 1.0;
     double ratio_ = 1.0;
+    double amount_ = 1.0, speedMs_ = 40.0, speedCoefficient_ = 0.0;
+    int key_ = 0, scale_ = 0;
     std::size_t write_ = 0;
     std::size_t audioCount_ = 0;
     int detectorWrite_ = 0;

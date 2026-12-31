@@ -21,7 +21,7 @@ constexpr unsigned muted = 0xCDD8FA;
 constexpr unsigned amber = 0xFFD38A;
 constexpr unsigned dark = 0x090E23;
 const NSRect dialogueFrame = NSMakeRect(13, 302, 614, 166);
-const NSRect overlayFrame = NSMakeRect(68, 39, 504, 402);
+
 constexpr AudioUnitParameterID messageSeconds = waifu::Seconds;
 constexpr float panStep = 0.05f;
 constexpr float panRate = 0.45f;
@@ -32,9 +32,16 @@ constexpr NSInteger placeBase = 200;
 constexpr NSInteger secondsBase = 300;
 constexpr NSInteger characterBase = 500;
 constexpr NSInteger languageBase = 600;
+constexpr NSInteger manualBase = 700;
+struct DialSpec { waifu::Param id; float lo,hi,step,initial; };
+constexpr DialSpec dials[]={
+    {waifu::DeessHz,3000,10000,250,6500},{waifu::PitchKey,0,11,1,0},
+    {waifu::PitchScale,0,2,1,0},{waifu::PitchAmount,0,1,.05f,1},{waifu::PitchSpeed,5,250,5,40}
+};
+constexpr NSInteger sceneSelectBase = 800;
 enum Command : NSInteger {
     praise = 1, calm, clockControl, left, right, places, settings, details, closePanel,
-    characters, stroke, withdraw, pin
+    characters, stroke, withdraw, pin, manual
 };
 
 NSString* local(int language, NSString* korean, NSString* japanese, NSString* english) {
@@ -172,11 +179,14 @@ float readSeconds(AudioUnit unit, float fallback) {
 @property(nonatomic, copy) void (^endTracking)(BOOL);
 @property(nonatomic, copy) BOOL (^handleKey)(NSEvent*);
 @property(nonatomic, copy) BOOL (^handleKeyRelease)(NSEvent*);
-@property(nonatomic, copy) void (^clockPointer)(NSEvent*);
-@property(nonatomic, copy) void (^clockStep)(NSInteger);
+@property(nonatomic, copy) void (^pointerInput)(NSEvent*);
+@property(nonatomic, copy) void (^adjustStep)(NSInteger);
 @property(nonatomic, copy) void (^handleScroll)(NSEvent*);
 @property(nonatomic) BOOL displaysClock;
+@property(nonatomic) BOOL dimImage;
 @property(nonatomic) CGFloat clockHour;
+@property(nonatomic) CGFloat dialPosition;
+@property(nonatomic) CGFloat wheelRemainder;
 @end
 
 namespace {
@@ -222,9 +232,9 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
 }
 - (void)mouseDown:(NSEvent*)event {
     if (!self.enabled) return;
-    if (self.clockPointer) {
+    if (self.pointerInput) {
         [self.window makeFirstResponder:self];
-        self.clockPointer(event);
+        self.pointerInput(event);
     } else if (self.beginTracking) {
         [self.window makeFirstResponder:self];
         self.highlighted = YES;
@@ -234,21 +244,21 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     }
 }
 - (BOOL)accessibilityPerformIncrement {
-    if (!self.clockStep || !self.enabled) return NO;
-    self.clockStep(1);
+    if (!self.adjustStep || !self.enabled) return NO;
+    self.adjustStep(1);
     return YES;
 }
 - (BOOL)accessibilityPerformDecrement {
-    if (!self.clockStep || !self.enabled) return NO;
-    self.clockStep(-1);
+    if (!self.adjustStep || !self.enabled) return NO;
+    self.adjustStep(-1);
     return YES;
 }
 - (void)mouseDragged:(NSEvent*)event {
-    if (self.clockPointer) self.clockPointer(event);
+    if (self.pointerInput) self.pointerInput(event);
     else [super mouseDragged:event];
 }
 - (void)mouseUp:(NSEvent*)event {
-    if (self.clockPointer) { self.clockPointer(event); return; }
+    if (self.pointerInput) { self.pointerInput(event); return; }
     if (!self.endTracking) {
         [super mouseUp:event];
         return;
@@ -289,6 +299,43 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     NSRect box = self.bounds;
     BOOL focused = self.window.firstResponder == self && self.window.keyWindow;
     BOOL active = self.enabled && (self.hovered || focused || self.highlighted);
+    if(self.tag>=manualBase && self.tag<manualBase+5) {
+        const int cx=36,cy=43;
+        const unsigned edge=active?amber:innerRim;
+        if(focused) strokeFrame(NSInsetRect(box,1,0),innerRim);
+        auto centered=[&](NSString* title,int y,unsigned rgb) {
+            int w=WAPixelFontMeasure(title,self.dotLanguage).width;
+            WAPixelFontDraw(title,NSMakeRect(std::floor((72-w)*.5),y,w,16),color(rgb),self.dotLanguage,NO);
+        };
+        centered(self.title,4,active?amber:rim);
+        for(int y=-16;y<=16;++y) {
+            int x=int(std::sqrt(16*16-y*y));
+            fill(NSMakeRect(cx-x,cy+y,2*x+1,1),y>8?0x6379A8:edge);
+            if(std::abs(y)<=14) {
+                int a=int(std::sqrt(14*14-y*y));
+                fill(NSMakeRect(cx-a,cy+y,2*a+1,1),y< -8?0x43537E:y>8?nightBlue:rowBlue);
+            }
+        }
+        const double angle=(self.dialPosition-.5)*1.5*M_PI;
+        for(int i=0;i<=24;++i) {
+            double t=(i/24.-.5)*1.5*M_PI;
+            fill(NSMakeRect(cx+std::round(20*std::sin(t))-1,cy-std::round(20*std::cos(t))-1,2,2),
+                 t<=angle?amber:0x6379A8);
+        }
+        for(int r=2;r<=13;++r)
+            fill(NSMakeRect(cx+std::round(r*std::sin(angle))-1,cy-std::round(r*std::cos(angle))-1,3,3),amber);
+        fill(NSMakeRect(cx-2,cy-2,5,5),rim);
+        centered(self.visibleTitle,65,amber);
+        return;
+    }
+    if(self.tag>=sceneSelectBase) {
+        if(active || self.chosen) {
+            int x=int(NSMidX(box)),y=int(NSMaxY(box))-10;
+            for(int row=0;row<8;++row) fill(NSMakeRect(x-9+row,y+row,19-2*row,2),dark);
+            for(int row=0;row<6;++row) fill(NSMakeRect(x-6+row,y+1+row,13-2*row,1),self.chosen?amber:rim);
+        }
+        return;
+    }
     if (self.framed) {
         fill(box, self.highlighted ? 0x425383 : active ? rowBlue : ink);
         frame(box);
@@ -319,6 +366,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
         const CGFloat x = self.showsMarker ? 26 : floor((box.size.width - size.width) * 0.5);
         const CGFloat y = floor((box.size.height - size.height) * 0.5);
         drawPixels(image, NSMakeRect(x, y, size.width, size.height));
+        if (self.dimImage) wash(NSMakeRect(x, y, size.width, size.height), 0x090E23, .60);
     }
     const CGFloat contentLeft = self.displaysClock ? 37 : self.showsMarker ? (image ? 26 + image.size.width + 14 : 26) : 0;
     const CGFloat availableWidth = box.size.width - contentLeft - (self.framed || self.showsMarker ? 7 : 0);
@@ -331,16 +379,19 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
 @end
 
 @interface WAPlate : NSView
+@property NSRect panel;
 @end
 
 @implementation WAPlate
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirtyRect {
     wash(self.bounds, dark, 0.71);
+    const NSRect overlayFrame=self.panel;
     wash(NSOffsetRect(overlayFrame, 6, 7), dark, 0.55);
     wash(overlayFrame, ink, 0.97);
     frame(overlayFrame);
-    fill(NSMakeRect(91, 91, 458, 1), innerRim);
+    if(NSWidth(overlayFrame)==404) fill(NSMakeRect(NSMinX(overlayFrame)+87,NSMinY(overlayFrame)+51,1,98),0x6379A8);
+    fill(NSMakeRect(NSMinX(overlayFrame)+12, NSMinY(overlayFrame)+42, NSWidth(overlayFrame)-24, 1), innerRim);
 }
 @end
 
@@ -367,14 +418,19 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     NSInteger _panDirection;
     NSInteger _panKey;
     NSInteger _panelKind;
+    NSInteger _dragDial;
+    AudioUnitParameterID _dialID;
+    CGFloat _dialStartY;
+    float _dialInitial;
     int _language;
     CGFloat _clockAngle;
     CGFloat _clockScroll, _clockAnchor;
     BOOL _clockHeld, _clockGesture;
-    CFTimeInterval _nextBlink;
-    CFTimeInterval _petUntil;
+    CFTimeInterval _nextBlink[4];
+    CFTimeInterval _petUntil[4];
     CFTimeInterval _messageEnd;
-    BOOL _blinking;
+    unsigned _blinkMask;
+    AudioUnitParameterID _panID;
     BOOL _panTracking;
     NSImage* _scene;
     NSTimer* _clock;
@@ -384,6 +440,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     WAChoice* _preferences;
     WAChoice* _left;
     WAChoice* _right;
+    WAChoice* _sceneSelect[4];
     NSTextField* _dialogue;
     NSTextField* _notice;
     WAChoice* _detail;
@@ -398,13 +455,14 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     self = [super initWithFrame:NSMakeRect(0, 0, width, height)];
     if (!self) return nil;
     _unit = unit;
+    _dragDial=-1;
     readState(_unit, _state);
     _language = int(_state.value[waifu::Language]);
     _clockAngle = waifu::hourFor(_state.value[waifu::Time]);
     _lastAction = waifu::Action::Character;
     _visualPan = _state.value[waifu::Pan];
     _seconds = readSeconds(_unit, 2);
-    _nextBlink = nextBlink(NSProcessInfo.processInfo.systemUptime);
+    for(int i=0;i<4;++i) _nextBlink[i]=nextBlink(NSProcessInfo.processInfo.systemUptime)+.37*i;
     _panKey = -1;
     _choices = [NSMutableArray array];
 
@@ -412,13 +470,17 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     _timeControl.displaysClock = YES;
     _timeControl.clockHour = _clockAngle;
     __weak WAGameView* weakSelf = self;
-    _timeControl.clockPointer = ^(NSEvent* event) { [weakSelf pointerTime:event]; };
-    _timeControl.clockStep = ^(NSInteger delta) { [weakSelf stepTime:delta]; };
+    _timeControl.pointerInput = ^(NSEvent* event) { [weakSelf pointerTime:event]; };
+    _timeControl.adjustStep = ^(NSInteger delta) { [weakSelf stepTime:delta]; };
     _timeControl.handleScroll = ^(NSEvent* event) { [weakSelf scrollTime:event]; };
     _location = [self addChoice:@"" command:places rect:NSMakeRect(120, 12, 137, 34) to:self];
     _character = [self addChoice:@"" command:characters rect:NSMakeRect(27, 288, 162, 32) to:self];
     _timeControl.framed = _location.framed = _character.framed = YES;
 
+    for (int i=0;i<4;++i) {
+        _sceneSelect[i]=[self addChoice:@"" command:sceneSelectBase+i rect:NSZeroRect to:self];
+        [_sceneSelect[i] setAccessibilityLabel:[NSString stringWithUTF8String:waifu::characterName(i,_language)]];
+    }
     _left = [self addChoice:@"←" command:left rect:NSMakeRect(14, 253, 38, 30) to:self];
     _right = [self addChoice:@"→" command:right rect:NSMakeRect(588, 253, 38, 30) to:self];
     for (WAChoice* arrow in @[_left, _right]) {
@@ -462,6 +524,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
 - (BOOL)acceptsFirstResponder { return YES; }
 
 - (void)viewWillMoveToWindow:(NSWindow*)window {
+    [self endDial];
     [self endClock];
     if (self.window) {
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:self.window];
@@ -493,7 +556,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     [self endClock];
     [_clock invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    if (_panTracking) gesture(_unit, waifu::Pan, kAudioUnitEvent_EndParameterChangeGesture);
+    if (_panTracking) gesture(_unit, _panID, kAudioUnitEvent_EndParameterChangeGesture);
 }
 
 - (WAChoice*)addChoice:(NSString*)title command:(NSInteger)command rect:(NSRect)rect to:(NSView*)container {
@@ -539,8 +602,19 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
 }
 
 - (void)rebuildScene {
-    _scene = WAScene(int(_state.value[waifu::Place]), _state.value[waifu::Time],
-                     _state.value[waifu::Warmth], _state.value[waifu::Hug], _visualPan, _motion, _idle, _blinking,
+    const int mask = int(_state.value[waifu::Mask]);
+    if (waifu::voiceCount(_state) != 1) {
+        float warms[4], hugs[4], pans[4]; bool pins[4]; int people[4], n=0;
+        const int selected=int(_state.value[waifu::Character]);
+        for (int pass=0;pass<2;++pass) for (int i=0;i<4;++i) if ((mask & (1<<i)) && (i==selected)==pass) {
+            auto voice=waifu::voiceFor(_state,i);
+            warms[n]=voice.value[waifu::Warmth]; hugs[n]=voice.value[waifu::Hug];
+            pans[n]=voice.value[waifu::Pan]; pins[n]=voice.value[waifu::Pin]>=.5f; people[n++]=i;
+        }
+        _scene=WAMultiScene(int(_state.value[waifu::Place]),_state.value[waifu::Time],
+                            warms,hugs,pans,pins,people,n,_idle,_blinkMask);
+    } else _scene = WAScene(int(_state.value[waifu::Place]), _state.value[waifu::Time],
+                     _state.value[waifu::Warmth], _state.value[waifu::Hug], _visualPan, _motion, _idle, (_blinkMask&(1u<<int(_state.value[waifu::Character])))!=0,
                      int(_state.value[waifu::Character]), _state.value[waifu::Pin] >= 0.5f);
     [self setNeedsDisplayInRect:NSMakeRect(0, 0, width, sceneHeight)];
 }
@@ -552,6 +626,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
         case places: return local(lang, @"장소 이동", @"場所を移動", @"Change location");
         case characters: return local(lang, @"캐릭터 선택", @"キャラクター選択", @"Choose character");
         case settings: return local(lang, @"설정", @"設定", @"Settings");
+        case manual: return local(lang, @"세부 설정", @"詳細設定", @"Manual");
         case details: return local(lang, @"자세히 보기", @"詳しく見る", @"View details");
         case closePanel: return local(lang, @"닫기", @"閉じる", @"Close");
         case hugBase: return local(lang, @"풀기", @"離す", @"Let go");
@@ -595,6 +670,16 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
         }
         [self updateDialogue:_lastAction];
     }
+    const int mask=int(_state.value[waifu::Mask]);
+    for(int i=0;i<4;++i) {
+        _sceneSelect[i].hidden = !(mask & (1<<i)) || waifu::voiceCount(_state)<2;
+        const auto voice=waifu::voiceFor(_state,i);
+        const int n=waifu::voiceCount(_state);
+        const int hit=n==2?162:n==3?146:132;
+        const int top=n==2?47:n==3?50:56;
+        _sceneSelect[i].frame=NSMakeRect(std::round(WACastX(n,voice.value[waifu::Pan])-hit/2),top,hit,285-top);
+        [_sceneSelect[i] setAccessibilityLabel:[NSString stringWithUTF8String:waifu::characterName(i,language)]];
+    }
     const int hour = waifu::hourFor(_state.value[waifu::Time]);
     const int place = int(_state.value[waifu::Place]);
     const int character = int(_state.value[waifu::Character]);
@@ -611,11 +696,15 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
         NSString* title = [self titleFor:choice.tag];
         if (![choice.title isEqualToString:title]) choice.title = title;
         choice.font = storyFont(choice.tag == left || choice.tag == right || choice.tag == characters ? 16 : 14, language);
+        if (choice.tag >= sceneSelectBase) choice.chosen = choice.tag-sceneSelectBase==character;
         if (choice.tag == hugBase) choice.chosen = hugging == 0;
         if (choice.tag == hugBase + 1) choice.chosen = hugging > 0 && hugging < 0.75f;
         if (choice.tag == hugBase + 2) choice.chosen = hugging >= 0.75f;
         if (choice.tag == stroke) choice.chosen = _state.value[waifu::Stroke] > 0;
-        if (choice.tag == withdraw) choice.enabled = _state.value[waifu::Stroke] > 0;
+        if(choice.tag==withdraw) choice.enabled=mask && _state.value[waifu::Stroke]>0;
+        else if(choice.tag==left || choice.tag==right || choice.tag==pin || choice.tag==stroke ||
+                choice.tag==praise || choice.tag==calm || (choice.tag>=hugBase && choice.tag<=hugBase+2))
+            choice.enabled=mask!=0;
         if (choice.tag == pin) choice.chosen = _state.value[waifu::Pin] >= 0.5f;
     }
     _timeControl.visibleTitle = clockTitle(hour);
@@ -625,7 +714,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     [_timeControl setAccessibilityHelp:_timeControl.toolTip];
     _location.visibleTitle = [NSString stringWithFormat:@"%@ ▾", where];
     [_location setAccessibilityLabel:[NSString stringWithFormat:@"%@, %@", _location.title, where]];
-    _character.visibleTitle = [NSString stringWithFormat:@"%@  ▾", who];
+    _character.visibleTitle = [NSString stringWithFormat:@"%@  ▾", mask?who:_character.title];
     _character.toolTip = _character.title;
     [_character setAccessibilityLabel:[NSString stringWithFormat:@"%@, %@", _character.title, who]];
     [_left setAccessibilityLabel:local(language, @"왼쪽으로 이동", @"左に移動", @"Move left")];
@@ -635,8 +724,14 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     [_character setNeedsDisplay:YES];
     for (WAChoice* choice in _overlayChoices) {
         const NSInteger tag = choice.tag;
-        if (tag >= languageBase) choice.chosen = tag - languageBase == language;
-        else if (tag >= characterBase) choice.chosen = tag - characterBase == character;
+        if (tag >= sceneSelectBase) choice.chosen = NO;
+        else if (tag >= manualBase) [self syncDial:choice];
+        else if (tag >= languageBase) choice.chosen = tag - languageBase == language;
+        else if (tag >= characterBase) {
+            const int index=int(tag-characterBase);
+            choice.chosen = (int(_state.value[waifu::Mask]) & (1<<index)) != 0;
+            choice.dimImage = !choice.chosen;
+        }
         else if (tag >= secondsBase) choice.chosen = tag - secondsBase == std::lround(_seconds);
         else if (tag >= placeBase) choice.chosen = tag - placeBase == place;
     }
@@ -715,16 +810,25 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     _lastTick = now;
     if (_messageEnd > 0 && now >= _messageEnd) [self clearNotice];
     waifu::State current = _state;
-    bool sceneStateChanged = false;
+    bool sceneStateChanged = false, panelChanged=false;
     bool characterChanged = false;
     bool languageChanged = false;
     if (readState(_unit, current)) {
-        for (auto id : {waifu::Hug, waifu::Time, waifu::Warmth, waifu::Place, waifu::Stroke, waifu::Pin, waifu::Character}) {
+        for (auto id : {waifu::Hug, waifu::Time, waifu::Warmth, waifu::Place, waifu::Stroke, waifu::Pin, waifu::Character, waifu::Mask}) {
             if (_state.value[id] != current.value[id]) sceneStateChanged = true;
         }
+        for (int i=0;i<waifu::Count;++i)
+            if (_state.value[i] != current.value[i]) sceneStateChanged = true;
+        if(_panelKind==characters) panelChanged=_state.value[waifu::Mask]!=current.value[waifu::Mask];
         characterChanged = _state.value[waifu::Character] != current.value[waifu::Character];
         languageChanged = _state.value[waifu::Language] != current.value[waifu::Language];
         _state = current;
+    }
+
+    if (_dragDial >= 0) {
+        const auto base = dials[_dragDial].id;
+        const auto target = waifu::voiceCount(_state)>1 ? waifu::slot(int(_state.value[waifu::Character]),base) : unsigned(base);
+        if (target != _dialID) [self endDial];
     }
 
     const float previousPan = _visualPan;
@@ -739,19 +843,26 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     const float motion = reduceMotion || elapsed <= 0 ? 0.0f :
         std::round(std::clamp((_visualPan - previousPan) / (elapsed * panSpeed), -1.0f, 1.0f) * 16.0f) / 16.0f;
     const float idle = reduceMotion ? 0.0f : float(std::round((0.5 - 0.5 * std::cos(now * 2.1)) * 16.0) / 16.0);
-    const BOOL blink = !reduceMotion && ((now >= _nextBlink && now < _nextBlink + 0.11) || now < _petUntil);
-    if (now >= _nextBlink + 0.11) _nextBlink = nextBlink(now);
+    unsigned blink=0;
+    for(int i=0;i<4;++i) {
+        if(!reduceMotion && ((now>=_nextBlink[i] && now<_nextBlink[i]+.11) || now<_petUntil[i])) blink|=1u<<i;
+        if(now>=_nextBlink[i]+.11) _nextBlink[i]=nextBlink(now);
+    }
     const bool sceneChanged = sceneStateChanged || previousPan != _visualPan || motion != _motion
-        || idle != _idle || blink != _blinking;
+        || idle != _idle || blink != _blinkMask;
     _motion = motion;
     _idle = idle;
-    _blinking = blink;
+    _blinkMask = blink;
     float seconds = readSeconds(_unit, _seconds);
     BOOL settingsChanged = seconds != _seconds;
     _seconds = seconds;
     if (sceneChanged) [self rebuildScene];
     if (sceneStateChanged || languageChanged || settingsChanged) [self reflectState];
-    if (characterChanged) [self updateDialogue:waifu::Action::Character];
+    if(panelChanged && !languageChanged) {
+        const NSInteger kind=_panelKind;
+        [self hidePanel]; [self showPanel:kind];
+    }
+    if (characterChanged) { [self cancelPan]; [self endDial]; [self updateDialogue:waifu::Action::Character]; }
     [NSNotificationCenter.defaultCenter postNotificationName:@"WAPixelRefresh" object:self];
 }
 
@@ -770,12 +881,13 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     _panKey = key;
     if (!_panTracking) {
         _panTracking = YES;
-        gesture(_unit, waifu::Pan, kAudioUnitEvent_BeginParameterChangeGesture);
+        _panID=waifu::voiceCount(_state)>1 ? waifu::slot(int(_state.value[waifu::Character]),waifu::Pan) : unsigned(waifu::Pan);
+        gesture(_unit,_panID,kAudioUnitEvent_BeginParameterChangeGesture);
     }
 }
 
 - (void)cancelPan {
-    if (_panTracking) gesture(_unit, waifu::Pan, kAudioUnitEvent_EndParameterChangeGesture);
+    if (_panTracking) gesture(_unit, _panID, kAudioUnitEvent_EndParameterChangeGesture);
     _panTracking = NO;
     _panDirection = 0;
     _panKey = -1;
@@ -785,6 +897,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
 }
 
 - (void)windowResignedKey:(NSNotification*)notification {
+    [self endDial];
     [self endClock];
     [self cancelPan];
 }
@@ -820,9 +933,19 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
 
 - (void)writePan:(float)value {
     if (value == _state.value[waifu::Pan]) return;
-    auto pan = parameter(_unit, waifu::Pan);
+    const waifu::State before = _state;
+    auto pan = parameter(_unit,_panID);
     if (AUParameterSet(nullptr, nullptr, &pan, value, 0) == noErr) {
-        _state.value[waifu::Pan] = value;
+        readState(_unit,_state);
+        if (waifu::voiceCount(_state)>1) {
+            for (int c=0;c<4;++c) {
+                const auto id=waifu::slot(c,waifu::Pan);
+                if (id != _panID && before.value[id] != _state.value[id])
+                    gesture(_unit,id,kAudioUnitEvent_ParameterValueChange);
+            }
+            if (std::abs(value-_state.value[waifu::Pan])>.1f && _panReleaseDuration>0) [self cancelPan];
+            [self reflectState];
+        }
     } else {
         [self cancelPan];
         [self showNotice:local(_language, @"이동을 반영할 수 없어요.",
@@ -900,11 +1023,29 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
 
 - (void)choose:(WAChoice*)sender {
     const NSInteger command = sender.tag;
-    if (command >= languageBase) {
+    if (command >= sceneSelectBase) {
+        [self cancelPan];
+        [self act:waifu::Action::Character value:float(command-sceneSelectBase)];
+    } else if (command >= manualBase) {
+        [self.window makeFirstResponder:sender];
+    } else if (command >= languageBase) {
         [self act:waifu::Action::Language value:float(command - languageBase)];
     } else if (command >= characterBase) {
-        [self hidePanel];
-        [self act:waifu::Action::Character value:float(command - characterBase)];
+        const waifu::State before = _state;
+        const int bit=1 << (command-characterBase);
+        const int mask=int(_state.value[waifu::Mask]) ^ bit;
+        auto p=parameter(_unit,waifu::Mask);
+        gesture(_unit,waifu::Mask,kAudioUnitEvent_BeginParameterChangeGesture);
+        AUParameterSet(nullptr,nullptr,&p,mask,0);
+        gesture(_unit,waifu::Mask,kAudioUnitEvent_EndParameterChangeGesture);
+        readState(_unit,_state);
+        for (int c=0;c<4;++c) {
+            const auto id=waifu::slot(c,waifu::Pan);
+            if (before.value[id] != _state.value[id]) gesture(_unit,id,kAudioUnitEvent_ParameterValueChange);
+        }
+        if (before.value[waifu::Character] != _state.value[waifu::Character])
+            gesture(_unit,waifu::Character,kAudioUnitEvent_ParameterValueChange);
+        [self hidePanel]; [self showPanel:characters]; [self rebuildScene]; [self clearNotice]; [self updateDialogue:waifu::Action::Character];
     } else if (command >= secondsBase) {
         [self changeSeconds:float(command - secondsBase)];
     } else if (command >= placeBase) {
@@ -923,6 +1064,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
             case left: [self tapPan:-1]; break;
             case right: [self tapPan:1]; break;
             case clockControl: [self.window makeFirstResponder:sender]; break;
+            case manual: [self hidePanel]; [self showPanel:manual]; break;
             case places: case characters: case settings: case details: [self showPanel:command]; break;
             case closePanel: [self hidePanel]; break;
         }
@@ -968,22 +1110,25 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     }
     auto event = waifu::apply(game, action, value);
     if (!event.valid) return;
-    auto p = parameter(_unit, event.param);
+    const auto id=waifu::voiceCount(event.before)>1
+        ? waifu::slot(int(event.before.value[waifu::Character]),event.param) : unsigned(event.param);
+    auto p = parameter(_unit,id);
     const bool single = !_clockGesture || event.param != waifu::Time;
-    if (single) gesture(_unit, event.param, kAudioUnitEvent_BeginParameterChangeGesture);
+    if (single) gesture(_unit, id, kAudioUnitEvent_BeginParameterChangeGesture);
     OSStatus status = AUParameterSet(nullptr, nullptr, &p, event.after.value[event.param], 0);
-    if (single) gesture(_unit, event.param, kAudioUnitEvent_EndParameterChangeGesture);
+    if (single) gesture(_unit, id, kAudioUnitEvent_EndParameterChangeGesture);
     if (status != noErr || !readState(_unit, event.after)) {
         [self showActionError:local(_language, @"음향 변화를 확인할 수 없어요.",
             @"音の変化を確認できませんでした。", @"Could not confirm the sound change.")];
         return;
     }
+    const int who=int(event.after.value[waifu::Character]);
     if (action == waifu::Action::Stroke && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-        _petUntil = NSProcessInfo.processInfo.systemUptime + 0.42;
-        _blinking = YES;
-    } else if (action != waifu::Action::Language) {
-        _petUntil = 0;
-        _blinking = NO;
+        _petUntil[who]=NSProcessInfo.processInfo.systemUptime+.42;
+        _blinkMask|=1u<<who;
+    } else if(action==waifu::Action::Withdraw) {
+        _petUntil[who]=0;
+        _blinkMask&=~(1u<<who);
     }
     _state = event.after;
     [self reflectState];
@@ -992,7 +1137,69 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     if (event.before.value[event.param] == event.after.value[event.param]) return;
     _event = event;
     [self updateDialogue:action];
+    if (event.param==waifu::Character && waifu::voiceCount(_state)>1) { [self clearNotice]; return; }
     if (!event.message.empty()) [self showNotice:string(event.message) hasDetails:!waifu::detailRows(event).empty()];
+}
+
+- (void)syncDial:(WAChoice*)control {
+    const NSInteger i=control.tag-manualBase;
+    const auto d=dials[i];
+    const float v=_state.value[d.id];
+    NSString* value;
+    if(i==1) value=@[@"C",@"C#",@"D",@"D#",@"E",@"F",@"F#",@"G",@"G#",@"A",@"A#",@"B"][int(v)];
+    else if(i==2) value=@[local(_language,@"반음계",@"半音階",@"Chromatic"),
+        local(_language,@"장음계",@"長音階",@"Major"),local(_language,@"단음계",@"短音階",@"Minor")][int(v)];
+    else if(i==0) value=[NSString stringWithFormat:@"%.0f Hz",v];
+    else if(i==3) value=[NSString stringWithFormat:@"%.0f %%",v*100];
+    else value=[NSString stringWithFormat:@"%.0f ms",v];
+    control.visibleTitle=value;
+    control.dialPosition=(v-d.lo)/(d.hi-d.lo);
+    [control setAccessibilityValue:@(v)];
+    [control setAccessibilityValueDescription:value];
+    control.needsDisplay=YES;
+}
+
+- (void)endDial {
+    if(_dragDial<0) return;
+    gesture(_unit,_dialID,kAudioUnitEvent_EndParameterChangeGesture);
+    _dragDial=-1;
+}
+- (void)setDial:(int)i value:(float)value {
+    if(_panelKind!=manual || i<0 || i>=5) return;
+    const auto d=dials[i];
+    value=std::clamp(value,d.lo,d.hi);
+    if(value==_state.value[d.id]) return;
+    const auto id=waifu::voiceCount(_state)>1 ? waifu::slot(int(_state.value[waifu::Character]),d.id) : unsigned(d.id);
+    if (_dragDial==i && id!=_dialID) { [self endDial]; return; }
+    auto p=parameter(_unit,id);
+    const bool single=_dragDial!=i;
+    if(single) gesture(_unit,id,kAudioUnitEvent_BeginParameterChangeGesture);
+    OSStatus status=AUParameterSet(nullptr,nullptr,&p,value,0);
+    if(single) gesture(_unit,id,kAudioUnitEvent_EndParameterChangeGesture);
+    if(status==noErr && readState(_unit,_state)) {
+        [self reflectState];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"WAPixelRefresh" object:self];
+    }
+    else [self showActionError:local(_language,@"설정을 변경할 수 없어요.",@"設定を変更できませんでした。",@"Could not change the setting.")];
+}
+- (void)turnDial:(int)i by:(NSInteger)delta {
+    [self setDial:i value:_state.value[dials[i].id]+delta*dials[i].step];
+}
+- (void)dragDial:(int)i event:(NSEvent*)event {
+    const auto d=dials[i];
+    if(event.type==NSEventTypeLeftMouseDown) {
+        [self endDial];
+        if(event.clickCount==2) { [self setDial:i value:d.initial]; return; }
+        _dialStartY=event.locationInWindow.y;
+        _dialInitial=_state.value[d.id];
+        _dragDial=i;
+        _dialID=waifu::voiceCount(_state)>1 ? waifu::slot(int(_state.value[waifu::Character]),d.id) : unsigned(d.id);
+        gesture(_unit,_dialID,kAudioUnitEvent_BeginParameterChangeGesture);
+    } else if(event.type==NSEventTypeLeftMouseUp) [self endDial];
+    else if(_dragDial==i) {
+        const double spacing=std::clamp(150.*d.step/(d.hi-d.lo),3.,20.);
+        [self setDial:i value:_dialInitial+std::trunc((event.locationInWindow.y-_dialStartY)/spacing)*d.step];
+    }
 }
 
 - (void)showActionError:(NSString*)message {
@@ -1004,7 +1211,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
     const auto line = waifu::dialogue(_state, action);
     if (line.empty()) return;
     _lastAction = action;
-    _dialogue.stringValue = string(line);
+    _dialogue.stringValue = _state.value[waifu::Mask] ? string(line) : local(_language,@"원음",@"原音",@"Dry");
 }
 
 - (void)showPanel:(NSInteger)kind {
@@ -1027,56 +1234,123 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
         return view;
     };
     NSString* heading = kind == details ? local(lang, @"음향 변화", @"音の変化", @"Sound changes") : [self titleFor:kind];
-    text(heading, NSMakeRect(94, 54, 452, 28), 16, rim);
+    auto rows = kind==details ? waifu::detailRows(_event) : std::vector<waifu::Detail>{};
+    Float64 rate=48000;
+    UInt32 size=sizeof(rate);
+    AudioUnitGetProperty(_unit,kAudioUnitProperty_SampleRate,kAudioUnitScope_Output,0,&rate,&size);
+    if (_event.param==waifu::Time && !rows.empty())
+        rows[0].name="EQ "+std::to_string(int(std::min(8000.,.45*rate)))+" Hz High Shelf";
+    if (_event.param==waifu::Stroke)
+        for(auto& row:rows) if(row.unit=="Hz") {
+            row.before=std::min(row.before,.4*rate);
+            row.after=std::min(row.after,.4*rate);
+        }
+    const int w=kind==characters?456:kind==places?256:kind==settings?356:kind==manual?404:466;
+    const int messageHeight=kind==details && WAPixelFontMeasure(string(_event.message),lang).width<=430 ? 23 : 49;
+    const int h=kind==characters?216:kind==places?312:kind==settings?240:kind==manual?164:85+messageHeight+26*int(rows.size());
+    const int x=(640-w)/2, y0=(480-h)/2, body=y0+50;
+    _overlay.panel=NSMakeRect(x,y0,w,h);
+    text(heading, NSMakeRect(x+16,y0+8,w-108,26), 16, rim);
 
-    if (kind == places || kind == characters) {
-        const bool isPlace = kind == places;
-        const NSInteger count = isPlace ? 7 : 4;
-        const NSInteger base = isPlace ? placeBase : characterBase;
-        const CGFloat line = isPlace ? 39 : 47;
-        for (NSInteger index = 0; index < count; ++index) {
-            const char* title = isPlace ? waifu::placeName(int(index), lang) : waifu::characterName(int(index), lang);
-            WAChoice* choice = [self addChoice:[NSString stringWithUTF8String:title] command:base + index
-                                           rect:NSMakeRect(94, 101 + index * line, 452, line - 3) to:_overlay];
-            choice.showsMarker = YES;
-            if (isPlace) choice.pixelImage = WAIcon(int(index));
+    if (kind == characters) {
+        const int mask=int(_state.value[waifu::Mask]);
+        for (int i=0;i<4;++i) {
+            const bool on=(mask & (1<<i)) != 0;
+            NSImage* scene=WAScene(0,_state.value[waifu::Time],0,0,.5,0,0,!on,i,false);
+            NSImage* preview=[[NSImage alloc] initWithSize:NSMakeSize(100,150)];
+            [preview lockFocus];
+            [NSGraphicsContext.currentContext setImageInterpolation:NSImageInterpolationNone];
+            [scene drawInRect:NSMakeRect(0,0,100,150) fromRect:NSMakeRect(220,0,200,300)
+                    operation:NSCompositingOperationCopy fraction:1];
+            [preview unlockFocus];
+            WAChoice* choice=[self addChoice:@"" command:characterBase+i
+                rect:NSMakeRect(x+11+i*110,body,104,154) to:_overlay];
+            choice.pixelImage=preview; choice.dimImage=!on;
+            [choice setAccessibilityLabel:[NSString stringWithUTF8String:waifu::characterName(i,lang)]];
+            [choice setAccessibilityValue:on ? local(lang,@"활성",@"有効",@"On") : local(lang,@"비활성",@"無効",@"Off")];
+        }
+    } else if (kind == places) {
+        for (int i=0;i<7;++i) {
+            WAChoice* choice=[self addChoice:string(waifu::placeName(i,lang)) command:placeBase+i
+                rect:NSMakeRect(x+12,body+36*i,w-24,34) to:_overlay];
+            choice.showsMarker=YES;
+            choice.pixelImage=WAIcon(i);
         }
     } else if (kind == settings) {
         text(local(lang, @"음향 변화 안내 표시 시간", @"音の変化の表示時間", @"Sound notice duration"),
-             NSMakeRect(94, 102, 452, 26), 14, muted);
+             NSMakeRect(x+14,body,w-28,22), 14, muted);
         for (NSInteger seconds = 1; seconds <= 10; ++seconds) {
             NSString* unit = local(lang, @"초", @"秒", @" s");
             NSString* title = [NSString stringWithFormat:@"%ld%@", (long)seconds, unit];
-            const CGFloat x = 94 + (seconds - 1) % 5 * 92;
-            const CGFloat y = 136 + (seconds - 1) / 5 * 43;
+            const CGFloat sx = x+14+(seconds-1)%5*66;
+            const CGFloat y = body+26+(seconds-1)/5*34;
             WAChoice* choice = [self addChoice:title command:secondsBase + seconds
-                                           rect:NSMakeRect(x, y, 84, 34) to:_overlay];
+                                           rect:NSMakeRect(sx,y,62,30) to:_overlay];
             choice.framed = YES;
         }
-        text(local(lang, @"언어", @"言語", @"Language"), NSMakeRect(94, 241, 452, 26), 14, muted);
+        text(local(lang, @"언어", @"言語", @"Language"), NSMakeRect(x+14,body+98,100,22), 14, muted);
         NSArray<NSString*>* languages = @[@"한국어", @"日本語", @"English"];
         for (NSInteger i = 0; i < NSInteger(languages.count); ++i) {
             WAChoice* choice = [self addChoice:languages[i] command:languageBase + i
-                                           rect:NSMakeRect(94 + i * 154, 276, 144, 34) to:_overlay];
+                                           rect:NSMakeRect(x+14+i*110,body+121,106,30) to:_overlay];
             choice.framed = YES;
         }
+        WAChoice* m=[self addChoice:[self titleFor:manual] command:manual rect:NSMakeRect(x+14,body+155,w-28,26) to:_overlay];
+        m.framed=YES;
+    } else if (kind == manual) {
+        text(@"De-esser",NSMakeRect(x+23,body,72,17),14,innerRim);
+        text(@"Pitch Correction",NSMakeRect(x+193,body,150,17),14,innerRim);
+        NSArray* names=@[local(lang,@"주파수",@"周波数",@"Frequency"),local(lang,@"키",@"キー",@"Key"),
+            local(lang,@"스케일",@"スケール",@"Scale"),local(lang,@"강도",@"強さ",@"Amount"),local(lang,@"속도",@"速度",@"Speed")];
+        __weak WAGameView* weakSelf=self;
+        for(int i=0;i<5;++i) {
+            WAChoice* c=[self addChoice:names[i] command:manualBase+i
+                    rect:NSMakeRect(x+12+i*76+(i?4:0),body+19,72,84) to:_overlay];
+            [c setAccessibilityRole:NSAccessibilitySliderRole];
+            [c setAccessibilityMinValue:@(dials[i].lo)];
+            [c setAccessibilityMaxValue:@(dials[i].hi)];
+            [c setAccessibilityLabel:[NSString stringWithFormat:@"%@ %@",i?@"Pitch Correction":@"De-esser",names[i]]];
+            c.adjustStep=^(NSInteger step) { [weakSelf turnDial:i by:step]; };
+            c.pointerInput=^(NSEvent* event) { [weakSelf dragDial:i event:event]; };
+            __weak WAChoice* weakDial=c;
+            c.handleScroll=^(NSEvent* event) {
+                WAChoice* dial=weakDial;
+                if(event.momentumPhase!=NSEventPhaseNone) return;
+                if(event.phase==NSEventPhaseBegan || event.phase==NSEventPhaseCancelled) dial.wheelRemainder=0;
+                if(event.phase==NSEventPhaseCancelled) return;
+                CGFloat dy=event.scrollingDeltaY;
+                if(!dy) return;
+                if(dial.wheelRemainder*dy<0) dial.wheelRemainder=0;
+                dial.wheelRemainder+=event.hasPreciseScrollingDeltas?dy:(dy>0?16:-16);
+                NSInteger step=NSInteger(dial.wheelRemainder/16);
+                dial.wheelRemainder-=step*16;
+                if(step) [weakSelf turnDial:i by:step];
+            };
+            c.handleKey=^BOOL(NSEvent* key) {
+                if(key.keyCode>=123 && key.keyCode<=126) {
+                    [weakSelf turnDial:i by:(key.keyCode==126 || key.keyCode==124)?1:-1];
+                    return YES;
+                }
+                return [weakSelf handleGameKey:key];
+            };
+        }
     } else {
-        NSTextField* summary = text(string(_event.message), NSMakeRect(94, 101, 452, 57), 14, amber);
+        NSTextField* summary = text(string(_event.message), NSMakeRect(x+14,body,w-28,messageHeight), 14, amber);
         summary.maximumNumberOfLines = 3;
         summary.lineBreakMode = NSLineBreakByWordWrapping;
-        text(local(lang, @"파라미터", @"パラメーター", @"Parameter"), NSMakeRect(94, 164, 220, 22), 14, innerRim);
-        text(local(lang, @"변경 전", @"変更前", @"Before"), NSMakeRect(322, 164, 99, 22), 14, innerRim);
-        text(local(lang, @"변경 후", @"変更後", @"After"), NSMakeRect(435, 164, 104, 22), 14, innerRim);
-        CGFloat y = 195;
-        for (const waifu::Detail& row : waifu::detailRows(_event)) {
-            text(string(row.name), NSMakeRect(94, y, 221, 27), 14, rim);
-            text([self formatValue:row.before unit:row.unit], NSMakeRect(322, y, 108, 27), 14, muted);
-            text([self formatValue:row.after unit:row.unit], NSMakeRect(435, y, 105, 27), 14, rim);
-            y += 32;
+        text(local(lang, @"파라미터", @"パラメーター", @"Parameter"), NSMakeRect(x+14,body+messageHeight,212,22), 14, innerRim);
+        text(local(lang, @"변경 전", @"変更前", @"Before"), NSMakeRect(x+231,body+messageHeight,104,22), 14, innerRim);
+        text(local(lang, @"변경 후", @"変更後", @"After"), NSMakeRect(x+342,body+messageHeight,108,22), 14, innerRim);
+        CGFloat y = body+messageHeight+23;
+        for (const waifu::Detail& row : rows) {
+            text(string(row.name), NSMakeRect(x+14,y,216,24), 14, rim);
+            text([self formatValue:row.before unit:row.unit], NSMakeRect(x+231,y,108,24), 14, muted);
+            text([self formatValue:row.after unit:row.unit], NSMakeRect(x+342,y,110,24), 14, rim);
+            y += 26;
         }
     }
     WAChoice* close = [self addChoice:[self titleFor:closePanel] command:closePanel
-                                   rect:NSMakeRect(442, 386, 104, 34) to:_overlay];
+                                   rect:NSMakeRect(x+w-84,y0+8,72,27) to:_overlay];
     close.framed = YES;
     [self wireKeys:_overlayChoices];
     [self reflectState];
@@ -1102,6 +1376,7 @@ void clockFace(int cx, int cy, CGFloat hour, unsigned accent) {
 }
 
 - (void)hidePanel {
+    [self endDial];
     if (!_overlay) return;
     _panelKind = 0;
     [_overlay removeFromSuperview];

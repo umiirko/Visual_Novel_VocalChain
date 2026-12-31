@@ -1,5 +1,5 @@
 #include "Contract.hpp"
-#include "Pitch.hpp"
+#include "Mixer.hpp"
 #include "OutputGuard.hpp"
 #include <AudioToolbox/AudioToolbox.h>
 #import <Foundation/Foundation.h>
@@ -21,10 +21,16 @@ constexpr OSType effectSubtype = 'WfA1';
 constexpr OSType manufacturer = 'Wafu';
 constexpr AudioUnitParameterID messageSeconds = Seconds;
 constexpr UInt32 parameterCount = Count;
-constexpr std::array<AudioUnitParameterID, parameterCount> parameterIDs{
-    Hug, Time, Warmth, Place, Pan, messageSeconds, Stroke, Pin, Character, Language
-};
-constexpr std::array<float, parameterCount> defaults{0, 12.f/23, 0, 0, 0.5f, 2, 0, 0, 3, 0};
+constexpr auto parameterIDs=[] {
+    std::array<AudioUnitParameterID,Count> a{};
+    for(unsigned i=0;i<Count;++i) a[i]=i;
+    return a;
+}();
+const auto defaults=[] {
+    std::array<float,Count> a{};
+    std::copy_n(initialState().value,Count,a.begin());
+    return a;
+}();
 constexpr std::array<AUChannelInfo, 3> channels{{{1, 1}, {1, 2}, {2, 2}}};
 
 struct ParameterRange {
@@ -34,6 +40,12 @@ struct ParameterRange {
 };
 
 ParameterRange range(AudioUnitParameterID id) {
+    id=baseParam(id);
+    if (id==Mask) return {0,15,kAudioUnitParameterUnit_Indexed};
+    if (id==DeessHz) return {3000,10000,kAudioUnitParameterUnit_Hertz};
+    if (id==PitchKey) return {0,11,kAudioUnitParameterUnit_Indexed};
+    if (id==PitchScale) return {0,2,kAudioUnitParameterUnit_Indexed};
+    if (id==PitchSpeed) return {5,250,kAudioUnitParameterUnit_Milliseconds};
     if (id == Character) return {0, 3, kAudioUnitParameterUnit_Indexed};
     if (id == Language) return {0, 2, kAudioUnitParameterUnit_Indexed};
     if (id == Pin) return {0, 1, kAudioUnitParameterUnit_Boolean};
@@ -45,16 +57,22 @@ ParameterRange range(AudioUnitParameterID id) {
 float bounded(AudioUnitParameterID id, float value) {
     const auto limits = range(id);
     value = std::clamp(value, limits.minimum, limits.maximum);
-    return (id == Place || id == Character || id == Language || id == Pin) ? std::round(value) : value;
+    return (limits.unit==kAudioUnitParameterUnit_Indexed || limits.unit==kAudioUnitParameterUnit_Boolean) ? std::round(value) : value;
 }
 
 CFStringRef parameterName(AudioUnitParameterID id) {
     switch (id) {
+        case Mask: return CFSTR("활성 캐릭터");
+        case DeessHz: return CFSTR("De-esser · 주파수");
+        case PitchKey: return CFSTR("Pitch Correction · 조성");
+        case PitchScale: return CFSTR("Pitch Correction · 음계");
+        case PitchSpeed: return CFSTR("Pitch Correction · 속도");
+        case PitchAmount: return CFSTR("Pitch Correction · 강도");
         case Hug: return CFSTR("Compressor · 포옹");
         case Time: return CFSTR("EQ · 시간대");
         case Warmth: return CFSTR("Saturation · 홍조");
         case Place: return CFSTR("장소");
-        case Pan: return CFSTR("Pan · 위치");
+        case Pan: return CFSTR("Pan / ADT · 위치");
         case Stroke: return CFSTR("De-esser · 쓰다듬기");
         case Pin: return CFSTR("Pitch Correction · 머리핀");
         case Character: return CFSTR("캐릭터");
@@ -235,12 +253,31 @@ public:
     UInt32 allocateOutput = 1;
     std::vector<float> inputStorage;
     std::vector<float> outputStorage;
-    PitchDSP pitch;
-    ToneDSP tone;
-    SpaceDSP space;
+    Mixer mixer;
+    State snapshot() const {
+        State s;
+        for(unsigned i=0;i<Count;++i) s.value[i]=parameters[i].load();
+        focus(s);
+        return s;
+    }
+    void change(unsigned id,float value) {
+        const State before=snapshot();
+        State s=before;
+        writeControl(s,id,bounded(id,value));
+        focus(s);
+        for(unsigned i=0;i<Count;++i)
+            if(s.value[i]!=before.value[i] || i==id) parameters[i].set(s.value[i]);
+    }
     OutputGuard outputGuard;
     std::array<ScheduledEvent, 1024> events{};
     UInt32 eventCount = 0;
+    struct ActiveRamp {
+        ScheduledEvent event{};
+        uint64_t elapsed = 0;
+        uint64_t expected = 0;
+        bool active = false;
+    };
+    std::array<ActiveRamp, parameterCount> ramps{};
 
     Unit() {
         for (UInt32 id = 0; id < parameterCount; ++id) parameters[id].set(defaults[id]);
@@ -276,8 +313,7 @@ public:
         try {
             inputStorage.resize(maxFrames * input.mChannelsPerFrame);
             outputStorage.resize(maxFrames * output.mChannelsPerFrame);
-            pitch.prepare(output.mSampleRate);
-            space.prepare(output.mSampleRate);
+            mixer.prepare(output.mSampleRate);
             resetDSP();
         } catch (const std::bad_alloc&) {
             return memFullErr;
@@ -287,11 +323,10 @@ public:
     }
 
     void resetDSP() {
-        tone.prepare(output.mSampleRate);
+        mixer.reset(output.mSampleRate);
         outputGuard.prepare(output.mSampleRate);
-        pitch.reset();
-        space.reset();
         eventCount = 0;
+        ramps = {};
         lastRenderError = noErr;
     }
 
@@ -460,45 +495,70 @@ OSStatus Unit::renderFrames(AudioUnitRenderActionFlags& flags, const AudioTimeSt
     bool silentOutput = true;
 
     std::array<uint64_t, parameterCount> revisions{};
-    std::array<float, parameterCount> values{};
-    std::array<const ScheduledEvent*, parameterCount> active{};
+    State state{};
     for (UInt32 id = 0; id < parameterCount; ++id) {
         revisions[id] = parameters[id].current.load();
-        values[id] = Parameter::value(revisions[id]);
+        state.value[id] = Parameter::value(revisions[id]);
+        if (ramps[id].active && ramps[id].expected != revisions[id]) ramps[id].active = false;
     }
 
+    arrange(state,false);
     std::sort(events.begin(), events.begin() + eventCount, [](const auto& lhs, const auto& rhs) {
         if (lhs.offset() == rhs.offset()) return lhs.order < rhs.order;
         return lhs.offset() < rhs.offset();
     });
 
     UInt32 nextEvent = 0;
+    bool changed = false;
     for (UInt32 frame = 0; frame < frames; ++frame) {
         while (nextEvent < eventCount && events[nextEvent].offset() <= frame) {
             const auto& event = events[nextEvent++];
-            active[event.event.parameter] = &event;
+            auto& ramp = ramps[event.event.parameter];
+            ramp.event = event;
+            ramp.elapsed = uint64_t(int64_t(frame) - event.offset());
+            ramp.active = true;
         }
-        for (UInt32 id = 0; id < parameterCount; ++id)
-            if (active[id]) values[id] = active[id]->valueAt(frame);
+        // Membership and focus must be established before focused controls at
+        // the same sample, irrespective of their numeric parameter IDs.
+        auto applyEvent = [&](UInt32 id) {
+            auto& ramp = ramps[id];
+            if (!ramp.active) return;
+            const auto& event = ramp.event.event;
+            float value;
+            if (event.eventType == kParameterEvent_Immediate) {
+                value = event.eventValues.immediate.value;
+                ramp.active = false;
+            } else {
+                const auto& r = event.eventValues.ramp;
+                const float fraction = r.durationInFrames == 0 ? 1.f :
+                    std::min(1.f, float(double(ramp.elapsed) / r.durationInFrames));
+                value = bounded(id, r.startValue) + (bounded(id, r.endValue) - bounded(id, r.startValue)) * fraction;
+                if (ramp.elapsed >= r.durationInFrames) ramp.active = false;
+                else ++ramp.elapsed;
+                if(baseParam(id)==Pan && voiceCount(state)>1 && ramp.elapsed>1) {
+                    const int c=id>=Bank ? (id-Bank)/10 : int(state.value[Character]);
+                    const float x=state.value[slot(c,Pan)];
+                    // A discrete order swap can put us ahead of a continuous
+                    // ramp. Wait for the requested position to catch up.
+                    if((r.endValue-r.startValue)*(value-x)<0) return;
+                }
+            }
+            writeControl(state,id,bounded(id,value));
+            changed = true;
+        };
+        applyEvent(Mask);
+        applyEvent(Character);
+        for (UInt32 id=0; id<parameterCount; ++id)
+            if (id != Mask && id != Character) applyEvent(id);
 
         const float dryLeft = silentInput ? 0 : finiteSignal(sample(*source.list(), input, 0, frame));
         const float dryRight = silentInput || monoIn
             ? dryLeft : finiteSignal(sample(*source.list(), input, 1, frame));
         float left = dryLeft;
         float right = dryRight;
-        State state{};
-        std::copy_n(values.begin(), Count, state.value);
-        if (monoOut) state.value[Pan] = defaults[Pan];
-        float alignedLeft = 0, alignedRight = 0;
-        pitch.process(left, right, state, &alignedLeft, &alignedRight);
-        tone.process(left, right, state);
-        space.process(left, right, state);
-        if (dry) {
-            left = alignedLeft;
-            right = alignedRight;
-        }
+        mixer.process(left,right,state,monoOut,dry);
         if (monoOut) left = 0.5f * left + 0.5f * right;
-        if (!dry) outputGuard.process(left, right, monoOut);
+        if (!dry && (state.value[Mask]!=0 || mixer.clean<1)) outputGuard.process(left, right, monoOut);
         left = finiteSignal(left);
         right = finiteSignal(right);
         setSample(*data, output, 0, frame, left);
@@ -506,8 +566,15 @@ OSStatus Unit::renderFrames(AudioUnitRenderActionFlags& flags, const AudioTimeSt
         silentOutput = silentOutput && left == 0 && (monoOut || right == 0);
     }
 
-    for (UInt32 id = 0; id < parameterCount; ++id)
-        if (active[id]) parameters[id].publish(revisions[id], values[id]);
+    if(changed) {
+        focus(state);
+        for(unsigned id=0;id<Count;++id) {
+            if(state.value[id]!=Parameter::value(revisions[id])) {
+                parameters[id].publish(revisions[id],state.value[id]);
+                if (ramps[id].active) ramps[id].expected = Parameter::next(revisions[id],state.value[id]);
+            } else if (ramps[id].active) ramps[id].expected = revisions[id];
+        }
+    }
     for (UInt32 index = 0; index < data->mNumberBuffers; ++index)
         data->mBuffers[index].mDataByteSize = frames * output.mBytesPerFrame;
     if (silentOutput) flags |= kAudioUnitRenderAction_OutputIsSilence;
@@ -552,9 +619,10 @@ CFDictionaryRef saveState(const Unit& unit) {
     CFRelease(preset.presetName);
 
     std::array<UInt32, parameterCount + 2> words{};
-    words[0] = CFSwapInt32HostToBig(2);
+    words[0] = CFSwapInt32HostToBig(3);
+    const auto saved=unit.snapshot();
     for (UInt32 id = 0; id < parameterCount; ++id) {
-        const auto value = unit.parameters[id].load();
+        const auto value = saved.value[id];
         UInt32 bits;
         std::memcpy(&bits, &value, sizeof(bits));
         words[id + 1] = CFSwapInt32HostToBig(bits);
@@ -585,11 +653,12 @@ OSStatus restoreState(Unit& unit, CFDictionaryRef dict) {
     std::array<UInt32, parameterCount + 2> words{};
     const auto length = CFDataGetLength(data);
     const bool legacy = length == 8 * sizeof(UInt32);
-    if (!legacy && length != sizeof(words)) return kAudioUnitErr_InvalidPropertyValue;
+    const bool v2=length==12*sizeof(UInt32);
+    if (!legacy && !v2 && length != sizeof(words)) return kAudioUnitErr_InvalidPropertyValue;
     CFDataGetBytes(data, CFRangeMake(0, length), reinterpret_cast<UInt8*>(words.data()));
-    if (CFSwapInt32BigToHost(words[0]) != (legacy ? 1 : 2)) return kAudioUnitErr_InvalidPropertyValue;
+    if (CFSwapInt32BigToHost(words[0]) != (legacy ? 1 : v2 ? 2 : 3)) return kAudioUnitErr_InvalidPropertyValue;
     auto values = defaults;
-    const UInt32 storedCount = legacy ? 6 : parameterCount;
+    const UInt32 storedCount = legacy ? 6 : v2 ? 10 : parameterCount;
     for (UInt32 id = 0; id < storedCount; ++id) {
         const UInt32 bits = CFSwapInt32BigToHost(words[id + 1]);
         std::memcpy(&values[id], &bits, sizeof(bits));
@@ -612,7 +681,17 @@ OSStatus restoreState(Unit& unit, CFDictionaryRef dict) {
         if (status != noErr) return status;
     }
 
-    for (UInt32 id = 0; id < parameterCount; ++id) unit.parameters[id].set(bounded(id, values[id]));
+    State s;
+    for(unsigned id=0;id<Count;++id) s.value[id]=bounded(id,values[id]);
+    if(legacy || v2) {
+        int c=int(s.value[Character]);
+        s.value[Mask]=1<<c;
+        constexpr float oldSpeed[]={38,62,14,25};
+        if(v2) s.value[PitchSpeed]=oldSpeed[c];
+        for(auto id:localParams) s.value[slot(c,id)]=s.value[id];
+    }
+    arrange(s,false); focus(s);
+    for(unsigned id=0;id<Count;++id) unit.parameters[id].set(s.value[id]);
     unit.bypass = CFSwapInt32BigToHost(words[storedCount+1]) != 0;
     unit.notify(kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0);
     if (name) unit.notify(kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0);
@@ -715,10 +794,16 @@ OSStatus cocoaInfo(void* result) {
     }
 }
 
+bool canRamp(AudioUnitParameterID id) {
+    id=baseParam(id);
+    return id==DeessHz || id==PitchSpeed || id==PitchAmount || id==Hug || id==Time || id==Warmth || id==Pan || id==Stroke;
+}
+
 AudioUnitParameterInfo parameterInfo(AudioUnitParameterID id) {
     AudioUnitParameterInfo info{};
     const auto limits = range(id);
-    info.cfNameString = parameterName(id);
+    info.cfNameString = id<Bank ? parameterName(id) :
+        CFStringCreateWithFormat(nullptr,nullptr,CFSTR("%u · %@"),1+(id-Bank)/10,parameterName(baseParam(id)));
     // Generic views on older hosts still consult the legacy UTF-8 name.
     CFStringGetCString(info.cfNameString, info.name, sizeof(info.name), kCFStringEncodingUTF8);
     info.unit = limits.unit;
@@ -727,7 +812,9 @@ AudioUnitParameterInfo parameterInfo(AudioUnitParameterID id) {
     info.defaultValue = defaults[id];
     info.flags = kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable |
                  kAudioUnitParameterFlag_HasCFNameString;
-    if (id == Hug || id == Time || id == Warmth || id == Pan || id == Stroke) info.flags |= kAudioUnitParameterFlag_CanRamp;
+    if(id>=Bank) info.flags |= kAudioUnitParameterFlag_CFNameRelease;
+    id=baseParam(id);
+    if (canRamp(id)) info.flags |= kAudioUnitParameterFlag_CanRamp;
     if (id == messageSeconds || id == Language) info.flags |= kAudioUnitParameterFlag_NonRealTime;
     return info;
 }
@@ -790,7 +877,7 @@ OSStatus getProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, A
         case kAudioUnitProperty_LastRenderError:
             return writeProperty(result, unit.lastRenderError.load());
         case kAudioUnitProperty_Latency:
-            return writeProperty(result, PitchDSP::latencyForRate(unit.output.mSampleRate));
+            return writeProperty(result, Mixer::latency(unit.output.mSampleRate));
         case kAudioUnitProperty_TailTime: {
             double tail = 0;
             for (int profile = 0; profile < 28; ++profile) {
@@ -904,7 +991,7 @@ OSStatus scheduleParameters(void* self, const AudioUnitParameterEvent* events, U
         if (event.eventType == kParameterEvent_Immediate) {
             if (!std::isfinite(event.eventValues.immediate.value)) return kAudioUnitErr_InvalidParameterValue;
         } else if (event.eventType == kParameterEvent_Ramped) {
-            if (event.parameter == Place || event.parameter == messageSeconds || event.parameter >= Pin ||
+            if (!canRamp(event.parameter) ||
                 !std::isfinite(event.eventValues.ramp.startValue) ||
                 !std::isfinite(event.eventValues.ramp.endValue)) return kAudioUnitErr_InvalidParameterValue;
         } else {
@@ -934,7 +1021,7 @@ OSStatus setParameter(void* self, AudioUnitParameterID id, AudioUnitScope scope,
         return scheduleParameters(self, &event, 1);
     }
     auto& unit = unitOf(self);
-    unit.parameters[id].set(bounded(id, value));
+    unit.change(id,value);
     return noErr;
 }
 
@@ -962,6 +1049,7 @@ OSStatus uninitialize(void* self) {
     auto& unit = unitOf(self);
     unit.initialized = false;
     unit.eventCount = 0;
+    unit.ramps = {};
     return noErr;
 }
 
