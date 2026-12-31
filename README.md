@@ -7,7 +7,7 @@
 1990~2000년대 미연시 감성의 독립 오디오 플러그인입니다.  
 An independent audio plug-in inspired by 1990s–2000s visual novels.
 
-[Visual Novel VocalChain](#visual-novel-vocalchain) &nbsp;·&nbsp; [설치 / Installation](#installation)
+[Visual Novel VocalChain](#visual-novel-vocalchain) &nbsp;·&nbsp; [작동 구조도 / How it works](#작동-구조도--how-it-works) &nbsp;·&nbsp; [설치 / Installation](#installation)
 
 ---
 
@@ -42,6 +42,47 @@ A visual-novel-inspired Vocal Chain that personifies your audio as a character. 
 
 **장소 / Locations:** 교실 Classroom · 체육관 Gym · 방 Room · 수영장 Pool · 해변 Beach · 성당 Church · 육교 Footbridge.
 
+
+### 작동 구조도 / How it works
+
+실선은 오디오 신호 경로, 점선은 캐릭터 조작과 DAW 자동화에 따른 제어 신호입니다.  
+Solid arrows show audio flow; dashed arrows show parameter control from interactions and DAW automation.
+
+```mermaid
+flowchart TD
+    UI["Visual novel interface<br/>Hug · Pat · Praise · Hairpin · Time · Place · Position · Character"]
+    AUTO["DAW automation / saved state"]
+    STATE["AU parameter state<br/>Character profiles · smoothed control values"]
+    UI --> STATE
+    AUTO --> STATE
+
+    IN["Audio input<br/>Mono or stereo"]
+    PITCH["PitchDSP<br/>Fixed 32 ms delay + optional pitch correction"]
+    TONE["ToneDSP<br/>High-shelf EQ → De-Esser → Compressor<br/>→ Auto makeup → Tape + Tube Saturation"]
+    SPACE["SpaceDSP<br/>Pan → Parallel dry / Reverb / Feedback Delay<br/>→ Wet-dry sum"]
+    SELECT{"Internal bypass"}
+    FORMAT["Output channel formatting<br/>Mono fold-down if required"]
+    GUARD["Output guard<br/>−0.3 dBFS sample peak ceiling<br/>Processed path only"]
+    OUT["Audio output to DAW"]
+
+    IN --> PITCH
+    PITCH -->|"Processed signal"| TONE
+    TONE --> SPACE
+    SPACE -->|"Effects path"| SELECT
+    PITCH -->|"32 ms aligned dry"| SELECT
+    SELECT --> FORMAT
+    FORMAT --> GUARD
+    GUARD --> OUT
+
+    STATE -.->|"Hairpin · Character"| PITCH
+    STATE -.->|"Time · Pat · Hug · Blush · Character"| TONE
+    STATE -.->|"Place · Position · Character"| SPACE
+```
+
+*Bypass 선택 시 효과 경로 대신 동일 지연의 원신호를 전달하며, 출력 피크 보호도 건너뜁니다.*  
+*Internal bypass selects the time-aligned dry signal and skips the peak guard.*
+
+[AU host](Sources/Unit.mm) · [PitchDSP](Sources/Pitch.cpp) · [ToneDSP](Sources/Tone.cpp) · [SpaceDSP](Sources/Space.cpp) · [Output guard](Sources/OutputGuard.hpp)
 
 [소스 / Source](Sources/) · [상세 빌드 안내 / Build guide (KO)](BUILD-KO.txt)
 
